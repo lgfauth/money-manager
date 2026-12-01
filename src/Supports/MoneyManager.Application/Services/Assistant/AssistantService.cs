@@ -463,14 +463,18 @@ public class AssistantService : IAssistantService
         userMessage.UpdatedAt = answer.CreatedAt;
         await _unitOfWork.AssistantMessages.UpdateAsync(userMessage);
 
-        conversation.MessageCount += 2;
-        conversation.LastMessageAt = answer.CreatedAt;
-        conversation.UpdatedAt = answer.CreatedAt;
-
         if (isNewConversation)
+        {
+            conversation.MessageCount = 2;
+            conversation.LastMessageAt = answer.CreatedAt;
+            conversation.UpdatedAt = answer.CreatedAt;
             await _unitOfWork.AssistantConversations.AddAsync(conversation);
+        }
         else
-            await _unitOfWork.AssistantConversations.UpdateAsync(conversation);
+        {
+            // Atualização de campos: um renomear ou excluir feito durante a resposta não é desfeito
+            await _unitOfWork.AssistantConversations.RecordMessagesAsync(conversation.Id, 2, answer.CreatedAt);
+        }
 
         await _unitOfWork.SaveChangesAsync();
     }

@@ -41,4 +41,7 @@ public interface IAssistantMessageRepository : IRepository<AssistantMessage>
     /// quantas foram liberadas.
     /// </summary>
     Task<long> ReleaseStaleQuestionsAsync(string userId, DateTime startedBeforeUtc, string errorCode, DateTime nowUtc);
+
+    /// <summary>Grava (ou substitui) a avaliação de uma mensagem do usuário, sem tocar nos demais campos.</summary>
+    Task SetFeedbackAsync(string messageId, string userId, AssistantFeedback feedback);
 }

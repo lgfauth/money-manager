@@ -197,6 +197,12 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `POST /api/assistant/conversations/{id}/messages` - Mesma pergunta em streaming, continuando uma conversa do usuário (`404` se não existir). Os status abaixo valem para as duas rotas e são devolvidos antes de o stream abrir. Só premium (`403`); desligado por padrão ou teto de custo do mês atingido (`503`); sem consentimento (`428`); cota do dia esgotada ou mais de 5 perguntas por minuto (`429`); outra pergunta em andamento (`409`)
 - `GET /api/assistant/quota` - Perguntas usadas e restantes no dia (Brasília), horário de renovação, disponibilidade e situação do consentimento. Só premium
 - `POST /api/assistant/consent` - Aceite do consentimento do assistente (`{ "version": "..." }`, a versão devolvida por `/quota`; `400` se não for a atual). Só premium
+- `GET /api/assistant/conversations?page=1&pageSize=20` - Conversas do usuário, da mais recente para a mais antiga (até 50 por página)
+- `GET /api/assistant/conversations/{id}/messages` - Histórico da conversa com textos, tabelas e avaliações
+- `PATCH /api/assistant/conversations/{id}` - Renomeia (`{ "title": "..." }`, de 1 a 60 caracteres)
+- `DELETE /api/assistant/conversations/{id}` - Exclui a conversa (soft delete, `204`)
+- `POST /api/assistant/messages/{id}/feedback` - Avalia uma resposta (`{ "rating": "up" | "down", "reason": "wrong" | "misunderstood" | "slow" | "other", "comment": "..." }`); uma nova avaliação substitui a anterior
+- As rotas de conversas e avaliação exigem premium (`403`) e devolvem `404` para conversa ou mensagem inexistente, excluída ou de outro usuário
 
 ### Backoffice — Assistente (API de Backoffice, porta 5243)
 

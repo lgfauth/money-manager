@@ -94,6 +94,7 @@ builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 builder.Services.AddAnthropicAssistantLlmClient(assistantOptions.MaxRetries, TimeSpan.FromSeconds(assistantOptions.TimeoutSeconds));
 builder.Services.AddScoped<IAssistantAccessService, AssistantAccessService>();
 builder.Services.AddScoped<IAssistantService, AssistantService>();
+builder.Services.AddScoped<IAssistantConversationService, AssistantConversationService>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
 builder.Services.AddHttpClient("efiBank")

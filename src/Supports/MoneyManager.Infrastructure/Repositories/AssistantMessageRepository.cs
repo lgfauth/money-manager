@@ -109,4 +109,13 @@ public class AssistantMessageRepository : Repository<AssistantMessage>, IAssista
         var result = await Collection.UpdateManyAsync(filter, update);
         return result.ModifiedCount;
     }
+
+    public async Task SetFeedbackAsync(string messageId, string userId, AssistantFeedback feedback)
+    {
+        await Collection.UpdateOneAsync(
+            Builders<AssistantMessage>.Filter.Eq(m => m.Id, messageId) & Builders<AssistantMessage>.Filter.Eq(m => m.UserId, userId),
+            Builders<AssistantMessage>.Update
+                .Set(m => m.Feedback, feedback)
+                .Set(m => m.UpdatedAt, feedback.UpdatedAt));
+    }
 }

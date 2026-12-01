@@ -167,7 +167,8 @@ financeiras do usuário autenticado. Controllers atuais:
 `Auth`, `Users`, `Profile`, `Categories`, `Accounts`, `Transactions`, `Budgets`,
 `CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
 `FinancialHealth`, `BankConnections`, `Subscriptions`, `Receipts`, `Documents`,
-`Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`.
+`Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`,
+`AssistantConversations`.
 
 Destaques:
 
@@ -229,6 +230,24 @@ Destaques:
   cache), custo, latência, voltas, chamadas de ferramenta com resumo e até 5 tabelas. O
   histórico enviado ao modelo tem só texto das últimas `Assistant:HistoryMessages` mensagens
   concluídas. Logs só com IDs, contagens, nomes de ferramenta, `ErrorCode` e durações.
+- **Conversas e avaliações do assistente** (`AssistantConversations` →
+  `AssistantConversationService`, especificação 009) — todas exigem premium (`403`) e devolvem
+  `404` para conversa ou mensagem inexistente, excluída ou de outro usuário.
+  `GET /api/assistant/conversations?page=&pageSize=` (`PagedResultDto`, até 50 por página,
+  `AssistantConversationListValidator`) lista as conversas não excluídas da mais recente
+  (`lastMessageAt`) para a mais antiga; `GET /api/assistant/conversations/{id}/messages` devolve
+  a conversa e as até 200 mensagens mais recentes em ordem cronológica, com status, tabelas
+  gravadas (`displayBlocks`) e avaliação; `PATCH /api/assistant/conversations/{id}`
+  (`{ title }`, de 1 a 60 caracteres, `AssistantConversationRenameValidator`) renomeia;
+  `DELETE /api/assistant/conversations/{id}` faz soft delete (`204`), e uma pergunta para a
+  conversa excluída também recebe `404`; `POST /api/assistant/messages/{id}/feedback`
+  (`{ rating: "up"|"down", reason?, comment? }`, `AssistantFeedbackValidator`: motivo do 👎 entre
+  `wrong`, `misunderstood`, `slow` e `other`, comentário até 500 caracteres) grava a avaliação de
+  uma resposta do assistente, substituindo a anterior e mantendo a data da primeira (`400` para
+  pergunta do usuário; o motivo do 👍 é ignorado). Renomear, excluir, avaliar e registrar uma
+  nova resposta alteram só os campos envolvidos (`UpdateTitleAsync`, `SoftDeleteAsync`,
+  `SetFeedbackAsync`, `RecordMessagesAsync`), sem substituir o documento, para uma operação não
+  desfazer a outra. O comentário da avaliação não vai para o log.
 - **Importação de fatura de cartão por IA** (`CreditCardInvoiceImports` →
   `CreditCardInvoiceImportService`) — upload multipart (`creditCardId` + `files`) de
   **um PDF** (até 20 MB) ou de **1 a 10 imagens** JPEG/PNG/WebP (até 10 MB cada, 40 MB no

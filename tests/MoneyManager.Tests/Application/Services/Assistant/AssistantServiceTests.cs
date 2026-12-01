@@ -427,7 +427,9 @@ public class AssistantServiceTests
         Assert.Equal(new[] { "User:p3", "Assistant:r3", "User:p4", "Assistant:r4", "User:p5" }, texts);
         Assert.Equal(ConversationId, response.ConversationId);
         Assert.Empty(_addedConversations);
-        await _conversations.Received(1).UpdateAsync(Arg.Is<AssistantConversation>(c => c.MessageCount == 10 && c.Title == "Antiga"));
+        // Conversa existente: só a contagem e a data mudam, sem substituir o documento (título e exclusão preservados)
+        await _conversations.Received(1).RecordMessagesAsync(ConversationId, 2, Answer.CreatedAt);
+        await _conversations.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
     }
 
     private static AssistantMessage Message(AssistantMessageRole role, string content, AssistantMessageStatus status, DateTime createdAt)
