@@ -75,6 +75,11 @@ private static int DetermineStatusCode(Exception exception) => exception switch
     InvoiceImportConflictException => StatusCodes.Status409Conflict,
     ImageProcessingUnavailableException => StatusCodes.Status503ServiceUnavailable,
     PremiumRequiredException    => StatusCodes.Status403Forbidden,
+    AssistantUnavailableException => StatusCodes.Status503ServiceUnavailable,
+    AssistantCostCapReachedException => StatusCodes.Status503ServiceUnavailable,
+    AssistantConsentRequiredException => StatusCodes.Status428PreconditionRequired, // distinto do 403 de premium
+    AssistantQuotaExceededException => StatusCodes.Status429TooManyRequests,
+    AssistantQuestionInProgressException => StatusCodes.Status409Conflict,
     _                           => StatusCodes.Status500InternalServerError
 };
 ```
@@ -823,6 +828,7 @@ external integration, add its requirement to the matching lists. When reading a 
 - **Idempotent transaction creation**: `Transaction.ClientRequestId` allows the client to send a unique key per creation attempt. If the same key is seen again, the existing transaction is returned without creating a duplicate.
 
 - **Rate limiting on auth endpoints**: Fixed-window limiter (10 req/min) applied to the `auth` policy on login/register endpoints.
+- **Rate limiting on the assistant**: the `assistant` policy (`RateLimiting/AssistantRateLimiterPolicy.cs`, an `IRateLimiterPolicy<string>`) gives each user a one-minute fixed window of `Assistant:RateLimitPerMinute` questions and answers `429` in the `ApiErrorResponse` format with `Retry-After`. It partitions by the JWT user, so `app.UseRateLimiter()` runs **after** `app.UseAuthentication()` in `Program.cs`.
 
 - **Token blacklist for logout and account deletion**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime. `HttpContext.EndSession(blacklist)` (`Extensions/SessionTerminationExtensions.cs`) revokes the current JTI and deletes the `mm_access_token` and `mm_refresh_token` cookies; it is used by `AuthController.Logout` and, after a successful deletion, by `AccountDeletionController.DeleteAccount`. The list is per instance and lost on restart, which is acceptable while the API runs as a single instance (the access token expires in 1 hour and the refresh token stops working once the user is gone).
 

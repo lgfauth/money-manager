@@ -50,6 +50,11 @@ public class ExceptionHandlingMiddleware
         ImageProcessingUnavailableException => StatusCodes.Status503ServiceUnavailable,
         PremiumRequiredException => StatusCodes.Status403Forbidden,
         AssistantUnavailableException => StatusCodes.Status503ServiceUnavailable,
+        AssistantCostCapReachedException => StatusCodes.Status503ServiceUnavailable,
+        // 428 separa a falta de consentimento do 403 de premium: o painel mostra a tela de aceite
+        AssistantConsentRequiredException => StatusCodes.Status428PreconditionRequired,
+        AssistantQuotaExceededException => StatusCodes.Status429TooManyRequests,
+        AssistantQuestionInProgressException => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status500InternalServerError
     };
 

@@ -33,6 +33,14 @@ public class UserSettings
     [BsonElement("primaryColor")]
     public string PrimaryColor { get; set; } = "#667eea";
 
+    // Consentimento do assistente financeiro (LGPD): data e versão do texto aceito.
+    // Quando Assistant:ConsentVersion muda, a versão gravada deixa de valer e o aceite é pedido de novo.
+    [BsonElement("assistantConsentAcceptedAt")]
+    public DateTime? AssistantConsentAcceptedAt { get; set; }
+
+    [BsonElement("assistantConsentVersion")]
+    public string? AssistantConsentVersion { get; set; }
+
     [BsonElement("createdAt")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

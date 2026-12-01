@@ -25,6 +25,7 @@ public class AssistantServiceTests
     private readonly IAssistantSettingsRepository _settings = Substitute.For<IAssistantSettingsRepository>();
     private readonly IAssistantPromptRepository _prompts = Substitute.For<IAssistantPromptRepository>();
     private readonly ISubscriptionService _subscriptions = Substitute.For<ISubscriptionService>();
+    private readonly IAssistantAccessService _access = Substitute.For<IAssistantAccessService>();
     private readonly IToolRegistry _tools = Substitute.For<IToolRegistry>();
     private readonly FakeLlmClient _llm = new();
     private readonly List<AssistantMessage> _addedMessages = [];
@@ -76,6 +77,7 @@ public class AssistantServiceTests
     private AssistantService CreateService() => new(
         _unitOfWork,
         _subscriptions,
+        _access,
         _tools,
         _llm,
         new AssistantCostCalculator(_options),
@@ -452,6 +454,7 @@ public class AssistantServiceTests
         await Assert.ThrowsAsync<PremiumRequiredException>(() => AskAsync());
         Assert.Empty(_addedMessages);
         Assert.Empty(_llm.Requests);
+        await _access.DidNotReceiveWithAnyArgs().EnsureCanAskAsync(default!, default!);
     }
 
     [Fact]
@@ -464,6 +467,8 @@ public class AssistantServiceTests
         await Assert.ThrowsAsync<AssistantUnavailableException>(() => AskAsync());
         Assert.Empty(_addedMessages);
         Assert.Empty(_llm.Requests);
+        // Desligado vem antes da cota: quem esbarra no 503 não gasta consulta de cota
+        await _access.DidNotReceiveWithAnyArgs().EnsureCanAskAsync(default!, default!);
     }
 
     [Fact]
@@ -484,6 +489,66 @@ public class AssistantServiceTests
         await Assert.ThrowsAsync<AssistantUnavailableException>(() => AskAsync());
 
         Assert.Empty(_addedMessages);
+    }
+
+    [Fact]
+    public async Task AskAsync_ShouldCheckAccessLimitsWithCurrentSettingsBeforePersisting()
+    {
+        // Arrange
+        var settings = new AssistantSettings { Enabled = true, Model = Model, DailyQuota = 7 };
+        _settings.GetAsync().Returns(settings);
+        var persistedBeforeCheck = true;
+        _access.EnsureCanAskAsync(UserId, settings).Returns(_ =>
+        {
+            persistedBeforeCheck = _addedMessages.Count > 0;
+            return Task.CompletedTask;
+        });
+        _llm.Enqueue(Text("ok"));
+
+        // Act
+        await AskAsync();
+
+        // Assert
+        await _access.Received(1).EnsureCanAskAsync(UserId, settings);
+        Assert.False(persistedBeforeCheck);
+    }
+
+    public static TheoryData<Exception> AccessDeniedExceptions => new()
+    {
+        new AssistantCostCapReachedException(),
+        new AssistantConsentRequiredException(),
+        new AssistantQuotaExceededException(5, new DateTime(2026, 12, 2, 3, 0, 0, DateTimeKind.Utc), "Cota esgotada")
+    };
+
+    [Theory]
+    [MemberData(nameof(AccessDeniedExceptions))]
+    public async Task AskAsync_WhenAccessLimitRefuses_ShouldThrowBeforePersistingOrCallingModel(Exception refusal)
+    {
+        // Arrange
+        _access.EnsureCanAskAsync(UserId, Arg.Any<AssistantSettings>()).ThrowsAsync(refusal);
+
+        // Act
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => AskAsync());
+
+        // Assert
+        Assert.Same(refusal, thrown);
+        Assert.Empty(_addedMessages);
+        Assert.Empty(_llm.Requests);
+        await _conversations.DidNotReceiveWithAnyArgs().AddAsync(default!);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenAnotherQuestionIsInProgress_ShouldThrowConflictWithoutCallingModel()
+    {
+        // Arrange: o índice único parcial recusa a inserção da pergunta em Processing
+        _messages.AddAsync(Arg.Is<AssistantMessage>(m => m.Role == AssistantMessageRole.User))
+            .ThrowsAsync(new AssistantQuestionInProgressException());
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AssistantQuestionInProgressException>(() => AskAsync());
+        Assert.Empty(_llm.Requests);
+        await _conversations.DidNotReceiveWithAnyArgs().AddAsync(default!);
+        await _messages.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
     }
 
     [Theory]

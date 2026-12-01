@@ -138,7 +138,8 @@ Regras estruturais:
   entre coleções.
 - **Erros por exceção** — os services lançam exceções específicas
   (`KeyNotFoundException`, `InvalidOperationException`, `ConcurrencyException`,
-  `PremiumRequiredException`, `AssistantUnavailableException`, `BankMcpKeyExpiredException`…) que o
+  `PremiumRequiredException`, `AssistantUnavailableException`, `AssistantQuotaExceededException`,
+  `BankMcpKeyExpiredException`…) que o
   `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
@@ -183,9 +184,25 @@ Destaques:
   (validada por `AssistantAskValidator`: obrigatória, até `Assistant:MaxQuestionLength`), cria a
   conversa e devolve a resposta completa em JSON (`conversationId`, `messageId`, `status` —
   `Ok`, `Refused`, `Error` ou `Timeout` —, `content` e `displayBlocks`, as tabelas das
-  ferramentas com a fonte). Sem premium ativo (verificado no banco a cada pergunta) → `403`;
-  assistente desligado, sem prompt ativo ou sem chave da Anthropic → `503`
-  (`AssistantUnavailableException`). O loop chama o modelo, executa as ferramentas pedidas em
+  ferramentas com a fonte). Antes de chamar o modelo, as recusas seguem esta ordem: sem premium
+  ativo (verificado no banco a cada pergunta) → `403`; assistente desligado, sem prompt ativo ou
+  sem chave da Anthropic → `503` (`AssistantUnavailableException`); teto de custo do mês atingido
+  → `503` (`AssistantCostCapReachedException`); sem consentimento na versão atual
+  (`Assistant:ConsentVersion`) → `428` (`AssistantConsentRequiredException`); cota do dia
+  esgotada → `429` com o horário de renovação (`AssistantQuotaExceededException`); outra pergunta
+  do usuário em andamento → `409` (`AssistantQuestionInProgressException`). Esses limites ficam em
+  `AssistantAccessService`: a cota (`AssistantSettings.DailyQuota`) conta as perguntas do dia de
+  Brasília em `Processing`, `Ok` ou `Refused` (erro e timeout não consomem; conversa excluída não
+  devolve cota); o teto soma o `CostUsd` de todas as mensagens do mês de Brasília contra
+  `AssistantSettings.MonthlyCostCapUsd`; uma pergunta presa em `Processing` há mais que o dobro de
+  `Assistant:TimeoutSeconds` vira `Error` (`stale_processing`) antes da contagem. Uma segunda
+  pergunta simultânea esbarra no índice único parcial e o repositório converte a chave duplicada
+  em `409`. A rota tem ainda o rate limit `assistant` (`AssistantRateLimiterPolicy`: janela fixa
+  de um minuto por usuário, `Assistant:RateLimitPerMinute`, `429`). `GET /api/assistant/quota`
+  devolve perguntas usadas e restantes, renovação, disponibilidade (`unavailableReason`:
+  `disabled` ou `cost_cap_reached`) e situação do consentimento; `POST /api/assistant/consent`
+  (`{ version }`, validado por `AssistantConsentValidator`) registra o aceite em `UserSettings`
+  (`400` se a versão não for a atual). As duas exigem premium. O loop chama o modelo, executa as ferramentas pedidas em
   paralelo e devolve os resultados (`is_error` nos erros de argumento) até a resposta só com
   texto, até `Assistant:MaxIterations` voltas ou `Assistant:TimeoutSeconds` segundos. Falha do
   provedor, recusa do modelo, resposta cortada (`max_tokens`), limite de voltas e tempo esgotado
@@ -487,7 +504,9 @@ O assistente financeiro (especificação 009, em construção e desligado por pa
 `Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
 do loop e tabela de preços por modelo em dólares por milhão de tokens) e
 `AssistantCostCalculator` (custo de uma resposta a partir dos tokens de entrada, saída, escrita e
-leitura de cache; devolve nulo para modelo sem preço). As ferramentas que o modelo chama seguem o
+leitura de cache; devolve nulo para modelo sem preço), `AssistantAccessService` (cota diária, teto
+de custo mensal, consentimento e liberação de pergunta presa) e `AssistantCalendar` (janelas de dia
+e mês no calendário de Brasília, em UTC). As ferramentas que o modelo chama seguem o
 contrato `IAssistantTool` (base `AssistantTool<TArgs>`, que valida os argumentos e devolve erro ao
 modelo em vez de lançar exceção) e são reunidas pelo `ToolRegistry`; ficam em `Tools/`:
 `buscar_transacoes` (`SearchTransactionsTool`), `resumo_por_categoria` (`CategorySummaryTool`) e
@@ -527,7 +546,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | Entidade | Descrição |
 |---|---|
 | `User` | Usuário do sistema (senha com hash BCrypt) |
-| `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações) |
+| `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações) e o consentimento do assistente (`AssistantConsentAcceptedAt`, `AssistantConsentVersion`) |
 | `Account` | Conta financeira (corrente, poupança, dinheiro, investimento) — cartões de crédito são a entidade `CreditCard` |
 | `Category` | Categoria de receita ou despesa |
 | `Transaction` | Lançamento em conta (receita, despesa, transferência e tipos de investimento) com impacto no saldo |

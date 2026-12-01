@@ -47,4 +47,50 @@ public class ExceptionHandlingMiddlewareTests
         // Assert
         Assert.Equal(StatusCodes.Status403Forbidden, status);
     }
+
+    [Fact]
+    public async Task InvokeAsync_WithAssistantQuotaExceeded_ShouldReturn429WithRenewalMessage()
+    {
+        // Act
+        var (status, message) = await RunAsync(new AssistantQuotaExceededException(
+            5, new DateTime(2026, 12, 2, 3, 0, 0, DateTimeKind.Utc), "A cota renova em 02/12/2026 às 00h00 (horário de Brasília)."));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status429TooManyRequests, status);
+        Assert.Contains("02/12/2026 às 00h00", message);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithAssistantQuestionInProgress_ShouldReturn409()
+    {
+        // Act
+        var (status, message) = await RunAsync(new AssistantQuestionInProgressException());
+
+        // Assert
+        Assert.Equal(StatusCodes.Status409Conflict, status);
+        Assert.Equal(AssistantQuestionInProgressException.DefaultMessage, message);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithAssistantConsentRequired_ShouldReturn428DistinctFromPremium()
+    {
+        // Act
+        var (status, message) = await RunAsync(new AssistantConsentRequiredException());
+
+        // Assert
+        Assert.Equal(StatusCodes.Status428PreconditionRequired, status);
+        Assert.Equal(AssistantConsentRequiredException.DefaultMessage, message);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithAssistantCostCapReached_ShouldReturn503WithOwnMessage()
+    {
+        // Act
+        var (status, message) = await RunAsync(new AssistantCostCapReachedException());
+
+        // Assert
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, status);
+        Assert.Equal(AssistantCostCapReachedException.DefaultMessage, message);
+        Assert.NotEqual(AssistantUnavailableException.DefaultMessage, message);
+    }
 }

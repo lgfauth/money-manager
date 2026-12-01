@@ -15,11 +15,13 @@ public interface IAssistantService
 {
     /// <summary>
     /// Responde uma pergunta do usuário. Sem <paramref name="conversationId"/>, cria a conversa.
-    /// Recusa com exceção antes de gravar qualquer coisa quando não há premium ativo
-    /// (<see cref="PremiumRequiredException"/>), quando o assistente está indisponível
-    /// (<see cref="AssistantUnavailableException"/>) ou quando a conversa não existe
-    /// (<see cref="KeyNotFoundException"/>). Depois disso, falha do modelo, timeout e limite de
-    /// voltas viram resposta amigável com o status correspondente.
+    /// Recusa com exceção antes de chamar o modelo, nesta ordem: sem premium ativo
+    /// (<see cref="PremiumRequiredException"/>), assistente indisponível
+    /// (<see cref="AssistantUnavailableException"/>), limites de acesso do
+    /// <see cref="IAssistantAccessService"/> (teto de custo, consentimento e cota), conversa
+    /// inexistente (<see cref="KeyNotFoundException"/>) e outra pergunta do usuário em andamento
+    /// (<see cref="AssistantQuestionInProgressException"/>). Depois disso, falha do modelo, timeout
+    /// e limite de voltas viram resposta amigável com o status correspondente.
     /// </summary>
     Task<AssistantAnswerResponseDto> AskAsync(
         string userId,
@@ -66,10 +68,14 @@ public class AssistantService : IAssistantService
         public const string UnexpectedStop = "unexpected_stop";
         public const string ClientCancelled = "client_cancelled";
         public const string InternalError = "internal_error";
+
+        /// <summary>Pergunta presa em processamento além do prazo, liberada antes de uma nova.</summary>
+        public const string StaleProcessing = "stale_processing";
     }
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly ISubscriptionService _subscriptionService;
+    private readonly IAssistantAccessService _accessService;
     private readonly IToolRegistry _toolRegistry;
     private readonly ILlmClient _llmClient;
     private readonly IAssistantCostCalculator _costCalculator;
@@ -80,6 +86,7 @@ public class AssistantService : IAssistantService
     public AssistantService(
         IUnitOfWork unitOfWork,
         ISubscriptionService subscriptionService,
+        IAssistantAccessService accessService,
         IToolRegistry toolRegistry,
         ILlmClient llmClient,
         IAssistantCostCalculator costCalculator,
@@ -89,6 +96,7 @@ public class AssistantService : IAssistantService
     {
         _unitOfWork = unitOfWork;
         _subscriptionService = subscriptionService;
+        _accessService = accessService;
         _toolRegistry = toolRegistry;
         _llmClient = llmClient;
         _costCalculator = costCalculator;
@@ -120,6 +128,9 @@ public class AssistantService : IAssistantService
         var prompt = await _unitOfWork.AssistantPrompts.GetActiveAsync()
             ?? throw new AssistantUnavailableException();
 
+        // Teto de custo do mês, consentimento e cota do dia (calendário de Brasília)
+        await _accessService.EnsureCanAskAsync(userId, settings);
+
         var conversation = await LoadConversationAsync(userId, conversationId);
         var history = conversation is null ? [] : await LoadHistoryAsync(userId, conversation.Id);
 
@@ -133,6 +144,7 @@ public class AssistantService : IAssistantService
         };
 
         // A pergunta nasce em Processing; o índice único parcial impede duas simultâneas do usuário
+        // (o repositório converte a chave duplicada em AssistantQuestionInProgressException → 409)
         var userMessage = new AssistantMessage
         {
             ConversationId = conversation.Id,

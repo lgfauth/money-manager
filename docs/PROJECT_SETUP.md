@@ -193,7 +193,9 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 
 ### Assistente financeiro (IA, em construção)
 
-- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; devolve a resposta completa com as tabelas das ferramentas. Só premium (`403`); desligado por padrão (`503` até o operador ligar)
+- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; devolve a resposta completa com as tabelas das ferramentas. Só premium (`403`); desligado por padrão ou teto de custo do mês atingido (`503`); sem consentimento (`428`); cota do dia esgotada ou mais de 5 perguntas por minuto (`429`); outra pergunta em andamento (`409`)
+- `GET /api/assistant/quota` - Perguntas usadas e restantes no dia (Brasília), horário de renovação, disponibilidade e situação do consentimento. Só premium
+- `POST /api/assistant/consent` - Aceite do consentimento do assistente (`{ "version": "..." }`, a versão devolvida por `/quota`; `400` se não for a atual). Só premium
 
 ### Dashboard
 
@@ -227,7 +229,7 @@ Segue Clean Architecture com as seguintes camadas:
 - ✅ Logging estruturado com NLog e logs de processo (`IProcessLogger`)
 - ✅ Swagger/OpenAPI (em Development)
 - ✅ Testes unitários com xUnit e NSubstitute
-- ✅ Rate limiting nos endpoints de autenticação
+- ✅ Rate limiting nos endpoints de autenticação e nas perguntas ao assistente (por usuário)
 - ✅ Middleware global de tratamento de exceções
 - ✅ Health check (`/health`), com o resultado da verificação de variáveis de ambiente (`healthy` / `degraded`)
 

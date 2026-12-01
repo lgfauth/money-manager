@@ -19,6 +19,7 @@ using MoneyManager.Infrastructure.Services;
 using MoneyManager.Infrastructure.Services.AI;
 using MoneyManager.Observability;
 using MoneyManager.Presentation.Middlewares;
+using MoneyManager.Presentation.RateLimiting;
 using NLog.Web;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -87,6 +88,7 @@ builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 // Loop do agente: cliente do SDK próprio, com novas tentativas só para o assistente; cada tentativa
 // tem no máximo o tempo total da pergunta, que o loop também controla
 builder.Services.AddAnthropicAssistantLlmClient(assistantOptions.MaxRetries, TimeSpan.FromSeconds(assistantOptions.TimeoutSeconds));
+builder.Services.AddScoped<IAssistantAccessService, AssistantAccessService>();
 builder.Services.AddScoped<IAssistantService, AssistantService>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
@@ -135,7 +137,7 @@ builder.Services.AddProcessLogger();
 // Register validators
 builder.Services.AddValidatorsFromAssembly(typeof(RegisterRequestValidator).Assembly);
 
-// Rate limiting para endpoints de autenticação (proteção contra brute-force)
+// Rate limiting: autenticação (proteção contra brute-force) e perguntas ao assistente
 builder.Services.AddRateLimiter(options =>
 {
     options.AddFixedWindowLimiter("auth", config =>
@@ -144,6 +146,8 @@ builder.Services.AddRateLimiter(options =>
         config.Window = TimeSpan.FromMinutes(1);
         config.QueueLimit = 0;
     });
+    // Perguntas ao assistente: por usuário, Assistant:RateLimitPerMinute por minuto
+    options.AddPolicy<string, AssistantRateLimiterPolicy>(AssistantRateLimiterPolicy.PolicyName);
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 });
 
@@ -370,8 +374,9 @@ else
     app.UseHsts();
 }
 
-app.UseRateLimiter();
+// Rate limiter depois da autenticação: a política do assistente particiona pelo usuário do JWT
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
