@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Services.Assistant;
+using MoneyManager.Application.Services.Assistant.Tools;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Configuration;
@@ -76,6 +77,12 @@ builder.Services.AddScoped<IReceiptAnalysisService, AnthropicReceiptAnalysisServ
 var assistantOptions = builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions();
 builder.Services.AddSingleton(assistantOptions);
 builder.Services.AddSingleton<IAssistantCostCalculator, AssistantCostCalculator>();
+
+// Ferramentas do assistente: cada uma é um IAssistantTool; o ToolRegistry monta o catálogo
+builder.Services.AddScoped<IAssistantTool, SearchTransactionsTool>();
+builder.Services.AddScoped<IAssistantTool, CategorySummaryTool>();
+builder.Services.AddScoped<IAssistantTool, AccountBalancesTool>();
+builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
 builder.Services.AddHttpClient("efiBank")

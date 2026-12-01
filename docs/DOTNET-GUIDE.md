@@ -648,6 +648,50 @@ builder.Services.AddTransient<IMyTransientHelper, MyTransientHelper>();
 
 Always register the **interface → concrete type** pair. Never call `new MyService()` inside application code.
 
+### 3.9 Adding an Assistant Tool
+
+The financial assistant (spec 009) answers questions by calling fixed tools. A tool lives in
+`MoneyManager.Application/Services/Assistant/Tools/`, one class per tool, and the agent loop
+never changes when a tool is added: `ToolRegistry` builds the catalog from every
+`IAssistantTool` registered in DI.
+
+1. **Arguments class** in the tool file, with the Portuguese JSON names of the schema
+   (`[JsonPropertyName("dataInicio")]`). Dates are `string?` (`AAAA-MM-DD`), so a malformed date
+   becomes a validation message instead of a deserialization failure. Period arguments implement
+   `IAssistantPeriodArguments`. **Never add `userId`**: the user always comes from
+   `ToolContext.UserId` (JWT).
+2. **Validator** in `Application/Validators/` (`<Tool>Validator`). Reuse the period rule with
+   `Include(new AssistantPeriodArgumentsValidator())` (valid dates, end ≥ start, at most 24
+   months) and use the limits in `AssistantToolLimits` (50 items, 10 table rows). Messages are in
+   Portuguese and go back to the model, which corrects the call.
+3. **Tool class** extending `AssistantTool<TArgs>`: `Name` (Portuguese, snake_case), `Description`
+   (when to use it — it guides the model's choice), `InputSchemaJson` (closed object,
+   `additionalProperties: false`), `DefaultStatusLabel`/`GetStatusLabel` (text shown while it
+   runs) and `ExecuteAsync`. The base class binds and validates the arguments; malformed or
+   invalid arguments become `AssistantToolResult.Error(...)` for the model, never an exception.
+4. **Result** with `AssistantToolResult.Success(modelContent, summary, display, source)`:
+   - `modelContent`: compact JSON (`AssistantToolJson.Serialize`) with dates, descriptions
+     (`AssistantToolFormat.Truncate`), amounts, category, account/card and pre-computed totals —
+     never whole Mongo documents, CPF, account numbers or keys;
+   - `summary`: short text stored in the message (counts and totals, no payload);
+   - `display`: `AssistantDisplayBlock` table, at most `AssistantToolLimits.MaxDisplayRows` rows,
+     money as invariant text (`AssistantToolFormat.Money`);
+   - `source`: `AssistantDisplaySource` with the item count and the filters the `/transactions`
+     page reads from the URL.
+5. **Sums and grouping** use `AssistantLedger`, which applies the Reports page rules through
+   `ReportEntryBuilder` (accrual by installment, no own-account transfers, no invoice payments,
+   primary currency only) and ends periods today in Brasília, so the assistant returns the same
+   numbers as the Reports page. Every query filters by `context.UserId`.
+6. **Register** in `Program.cs` of the Operational API:
+   `builder.Services.AddScoped<IAssistantTool, MyTool>();` (the validator is picked up by the
+   assembly scan).
+7. **Tests** in `tests/MoneyManager.Tests/Application/Services/Assistant/`: happy path, invalid
+   arguments returning an error result, and user isolation with two users
+   (`AssistantToolScenario` simulates repositories that filter by user).
+
+> Validating tool arguments inside the tool is the one exception to "validation is invoked in
+> the controller": the caller is the model, not an HTTP request.
+
 ---
 
 ## 4. Code Conventions

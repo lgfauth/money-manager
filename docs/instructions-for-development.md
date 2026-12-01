@@ -469,7 +469,13 @@ O assistente financeiro (especificação 009, em construção e desligado por pa
 `Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
 do loop e tabela de preços por modelo em dólares por milhão de tokens) e
 `AssistantCostCalculator` (custo de uma resposta a partir dos tokens de entrada, saída, escrita e
-leitura de cache; devolve nulo para modelo sem preço).
+leitura de cache; devolve nulo para modelo sem preço). As ferramentas que o modelo chama seguem o
+contrato `IAssistantTool` (base `AssistantTool<TArgs>`, que valida os argumentos e devolve erro ao
+modelo em vez de lançar exceção) e são reunidas pelo `ToolRegistry`; ficam em `Tools/`:
+`buscar_transacoes` (`SearchTransactionsTool`), `resumo_por_categoria` (`CategorySummaryTool`) e
+`saldo_contas` (`AccountBalancesTool`). As somas usam `AssistantLedger`, com as mesmas regras de
+`ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
+próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.
 
 ### `MoneyManager.Infrastructure`
