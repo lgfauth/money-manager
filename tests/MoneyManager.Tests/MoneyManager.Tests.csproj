@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Application\MoneyManager.Application.csproj" />
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Infrastructure\MoneyManager.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Observability\MoneyManager.Observability.csproj" />
+    <!-- Só as partes puras da avaliação do assistente (seed, gabarito, conferência); os evals não rodam aqui -->
+    <ProjectReference Include="..\MoneyManager.Assistant.Evals\MoneyManager.Assistant.Evals.csproj" />
   </ItemGroup>
 
 </Project>

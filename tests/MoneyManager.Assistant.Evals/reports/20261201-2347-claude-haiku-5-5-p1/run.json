@@ -1,0 +1,10 @@
+{
+  "runId": "20261201-2347-claude-haiku-5-5-p1",
+  "model": "claude-haiku-5-5",
+  "promptVersion": 1,
+  "promptSha": "3f6f39769372",
+  "casesSha": "4584d340061f",
+  "caseCount": 30,
+  "simulated": false,
+  "startedAt": "2026-12-01T23:47:07.1389763Z"
+}

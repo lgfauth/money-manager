@@ -14,6 +14,7 @@ The .NET solution (`MoneyManager.sln`) is organized into four project groups und
 | `src/Supports/MoneyManager.Observability` | Class Library (.NET 10) | Structured process logging (`IProcessLogger`, `ProcessLogger`, `IProcessLogStore`) |
 | `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration |
 | `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services and Presentation controllers |
+| `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 30 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
 
 ---
 
@@ -699,6 +700,10 @@ never changes when a tool is added: `ToolRegistry` builds the catalog from every
 7. **Tests** in `tests/MoneyManager.Tests/Application/Services/Assistant/`: happy path, invalid
    arguments returning an error result, and user isolation with two users
    (`AssistantToolScenario` simulates repositories that filter by user).
+8. **Eval cases** in `tests/MoneyManager.Assistant.Evals/cases.json`. The eval project registers
+   every `IAssistantTool` by assembly scan, so the tool is already available there. Expected
+   values reference facts computed from the seed (`EvalFacts`), never literal amounts. Run
+   `--simulate` to check that the tool returns those values before a paid run.
 
 > Validating tool arguments inside the tool is the one exception to "validation is invoked in
 > the controller": the caller is the model, not an HTTP request.

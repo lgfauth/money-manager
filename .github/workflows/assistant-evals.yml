@@ -1,0 +1,79 @@
+name: Avaliação do assistente
+
+# Roda os 30 casos de tests/MoneyManager.Assistant.Evals contra a API da Anthropic (custo real).
+# Disparo só manual, antes de ativar uma nova versão de prompt ou um novo modelo. O relatório sai
+# como artefato; para versioná-lo, baixe a pasta da rodada e faça o commit em
+# tests/MoneyManager.Assistant.Evals/reports/.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Modelo (precisa estar em Assistant:Pricing)"
+        required: true
+        default: "claude-haiku-5-5"
+      prompt_version:
+        description: "Versão do system prompt avaliada"
+        required: true
+        default: "1"
+      prompt_file:
+        description: "Arquivo do prompt no repositório (obrigatório para versão diferente de 1)"
+        required: false
+        default: ""
+      simulate:
+        description: "Rodada simulada, sem chamar a API (confere seed e executor)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: Rodar avaliação
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    env:
+      MongoDB__ConnectionString: mongodb://localhost:27017
+      Anthropic__ApiKey: ${{ secrets.ANTHROPIC_API_KEY }}
+      EVAL_MODEL: ${{ inputs.model }}
+      EVAL_PROMPT_VERSION: ${{ inputs.prompt_version }}
+      EVAL_PROMPT_FILE: ${{ inputs.prompt_file }}
+      EVAL_SIMULATE: ${{ inputs.simulate }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Rodar os casos
+        run: |
+          args=(--model "$EVAL_MODEL" --prompt-version "$EVAL_PROMPT_VERSION" --output "$RUNNER_TEMP/evals")
+          if [ -n "$EVAL_PROMPT_FILE" ]; then args+=(--prompt-file "$EVAL_PROMPT_FILE"); fi
+          if [ "$EVAL_SIMULATE" = "true" ]; then args+=(--simulate); fi
+          dotnet run --project tests/MoneyManager.Assistant.Evals --configuration Release -- "${args[@]}"
+
+      - name: Resumo no job
+        if: always()
+        run: |
+          for report in "$RUNNER_TEMP"/evals/*/report.md; do
+            [ -f "$report" ] && cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Publicar relatório
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avaliacao-assistente
+          path: ${{ runner.temp }}/evals
+          if-no-files-found: ignore

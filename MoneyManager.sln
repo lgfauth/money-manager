@@ -23,6 +23,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MoneyManager.Observability"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MoneyManager.Api.Backoffice", "src\APIs\MoneyManager.Api.Backoffice\MoneyManager.Api.Backoffice.csproj", "{FFCC89AC-387D-4AA4-81E7-DA64324E46D8}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MoneyManager.Assistant.Evals", "tests\MoneyManager.Assistant.Evals\MoneyManager.Assistant.Evals.csproj", "{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -129,6 +131,18 @@ Global
 		{FFCC89AC-387D-4AA4-81E7-DA64324E46D8}.Release|x64.Build.0 = Release|Any CPU
 		{FFCC89AC-387D-4AA4-81E7-DA64324E46D8}.Release|x86.ActiveCfg = Release|Any CPU
 		{FFCC89AC-387D-4AA4-81E7-DA64324E46D8}.Release|x86.Build.0 = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|x64.Build.0 = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Debug|x86.Build.0 = Debug|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|x64.ActiveCfg = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|x64.Build.0 = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|x86.ActiveCfg = Release|Any CPU
+		{0DE18E41-C322-4AEA-A9BE-928FD8EBAAD4}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

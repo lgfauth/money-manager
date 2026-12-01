@@ -721,6 +721,21 @@ automaticamente (veja a seção 9).
 Executar: `dotnet test MoneyManager.sln`. O workflow `.github/workflows/dotnet-tests.yml`
 roda build e testes (.NET 10) em todo push/PR para `main` e `develop`.
 
+**Avaliação do assistente.** `tests/MoneyManager.Assistant.Evals` é um projeto console, incluído
+na solução, mas não é projeto de teste. Ele roda os 30 casos de `cases.json` contra o
+`AssistantService` real e grava um relatório (ver `docs/PROJECT_SETUP.md`).
+
+- **Banco:** um próprio (`MoneyManagerEvals`), recriado a cada execução com uma seed
+  determinística.
+- **Valores esperados:** calculados da seed por `EvalFacts`, sem passar pelo código do app.
+- **Execução:** manual ou pelo workflow `assistant-evals.yml` (disparo manual, segredo
+  `ANTHROPIC_API_KEY`).
+- **Ferramentas e validators:** entram por varredura do assembly da Application, então uma
+  ferramenta nova já participa da avaliação. Casos para ela precisam ser acrescentados ao
+  `cases.json`.
+- **Testes unitários:** a seed, o gabarito, a conferência e a retomada são testados em
+  `tests/MoneyManager.Tests/Evals/`.
+
 O frontend não tem suíte de testes; a verificação é `npx tsc --noEmit -p .` (feita no CI
 pelo `change-guard.yml`) e `npx eslint` nos arquivos alterados.
 
@@ -753,7 +768,8 @@ cada frontend (`src/Frontends/MoneyManager.Web/Dockerfile`,
   alteração em `tests/`.
 - **CI (GitHub Actions)** — em push/PR para `main`/`develop`:
   `dotnet-tests.yml` (build + testes) e `change-guard.yml` (changelog obrigatório,
-  aviso de testes não alterados e type-check do frontend Web).
+  aviso de testes não alterados e type-check do frontend Web). A avaliação do assistente
+  (`assistant-evals.yml`) só roda por disparo manual.
 
 ### Deploy (Railway)
 Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
@@ -818,7 +834,8 @@ src/
     └── MoneyManager.Worker.Operational/ ← Jobs agendados (IHostedService)
 
 tests/
-└── MoneyManager.Tests/                 ← xUnit + NSubstitute (Domain/Application/Presentation)
+├── MoneyManager.Tests/                 ← xUnit + NSubstitute (Domain/Application/Presentation/Evals)
+└── MoneyManager.Assistant.Evals/       ← Avaliação do assistente (console; fora do dotnet test)
 
 docs/                                   ← Guias (.NET, Next.js, Railway, setup) e este documento
 ```

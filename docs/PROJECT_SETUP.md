@@ -24,7 +24,8 @@ money-manager/
 │       └── MoneyManager.Worker.Operational/ # Jobs agendados (recorrências, faturas, sync bancário etc.)
 │
 ├── tests/
-│   └── MoneyManager.Tests/                 # xUnit + NSubstitute (Domain/Application/Presentation)
+│   ├── MoneyManager.Tests/                 # xUnit + NSubstitute (Domain/Application/Presentation)
+│   └── MoneyManager.Assistant.Evals/       # Avaliação do assistente (console, fora do dotnet test)
 │
 ├── Dockerfile.api / Dockerfile.admin-api / Dockerfile.worker
 ├── railway.*.toml                          # Configurações de deploy no Railway
@@ -118,6 +119,51 @@ URLs por cenário:
 ```bash
 dotnet test MoneyManager.sln
 ```
+
+### Avaliação do assistente (evals)
+
+`tests/MoneyManager.Assistant.Evals` roda os 30 casos de `cases.json` contra o assistente e grava
+um relatório. Não faz parte do `dotnet test`: a rodada real chama a API paga da Anthropic e não é
+determinística. Use antes de ativar uma nova versão de prompt ou um novo modelo.
+
+O executor usa o `AssistantService` de produção, com o `ILlmClient` real. Três peças são
+trocadas: o relógio fica parado em 18/11/2026, não há cota nem consentimento, e o usuário de
+teste é premium. Ele apaga e recria um banco próprio (`MoneyManagerEvals`; o nome precisa
+conter "eval") com uma seed determinística de agosto a novembro de 2026. Os valores esperados
+são calculados a partir dessa seed.
+
+```bash
+# Rodada simulada: sem chamar a API e sem custo. Confere a seed, os valores esperados e o
+# executor contra o MongoDB, e estima o custo de uma rodada real.
+dotnet run --project tests/MoneyManager.Assistant.Evals -- --simulate
+
+# Rodada real: exige a chave e grava em tests/MoneyManager.Assistant.Evals/reports/<rodada>/
+Anthropic__ApiKey=... dotnet run --project tests/MoneyManager.Assistant.Evals -- \
+  --model claude-haiku-5-5 --prompt-version 1
+
+# Outra versão do prompt: o texto vem de um arquivo
+dotnet run --project tests/MoneyManager.Assistant.Evals -- --prompt-version 2 --prompt-file prompt-v2.md
+
+# Continuar uma rodada interrompida (Ctrl+C), sem repetir os casos concluídos
+dotnet run --project tests/MoneyManager.Assistant.Evals -- --resume <rodada>
+```
+
+- **Pasta da rodada:**
+  - `run.json`: modelo, versão e hash do prompt, hash dos casos;
+  - `prompt.txt`;
+  - `results.jsonl`: um caso por linha, gravado ao fim de cada caso;
+  - `report.md`.
+- **O relatório traz:**
+  - acerto de ferramenta, de argumentos e de valor (tolerância de R$ 0,01);
+  - média de iterações;
+  - custo total e por caso;
+  - tabela de casos e detalhe das falhas.
+- **Código de saída:** 3 quando o acerto de ferramenta fica abaixo da meta (`--min-tool-accuracy`,
+  padrão 0.9).
+- **Pelo GitHub:** o workflow `assistant-evals.yml` tem disparo manual e usa o segredo
+  `ANTHROPIC_API_KEY`. O relatório sai como artefato; para versioná-lo, faça o commit da pasta em
+  `reports/`.
+- **Mais opções:** `--help`.
 
 ## 🔑 Configuração
 
