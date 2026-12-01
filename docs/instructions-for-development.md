@@ -516,14 +516,29 @@ Interface principal do usuário final (Next.js 16 / React 19). Organização em
 `src/app` (App Router, com grupos `(auth)` e `(dashboard)`, além das páginas
 legais), `src/components` (por feature: `transactions`, `accounts`, `budgets`,
 `credit-cards`, `financial-health`, `bank-connections`, `bancos-e-contas`,
-`receipts`, `recurring`, `reports`, `dashboard`, `charts`, `lgpd`, `ui`, `shared`,
+`receipts`, `recurring`, `reports`, `dashboard`, `charts`, `lgpd`, `assistant`, `ui`, `shared`,
 `layout`), `src/hooks`,
-`src/lib` (`api-client`, `api-errors`, `validators`, utilitários de privacidade
-de valores), `src/stores` (Zustand: `auth-store`, `ui-store`, `settings-store`,
-`money-privacy-store`, `breadcrumb-store`), `src/i18n`, `src/config`, `src/types`.
+`src/lib` (`api-client`, `api-errors`, `validators`, `assistant-stream`, `assistant-display`,
+utilitários de privacidade de valores), `src/stores` (Zustand: `auth-store`, `ui-store`,
+`settings-store`, `money-privacy-store`, `breadcrumb-store`, `assistant-store`), `src/i18n`,
+`src/config`, `src/types`.
 
 Padrões: React Query para dados do servidor, Zustand para estado de UI,
 react-hook-form + zod para formulários, Tailwind 4 para estilo.
+
+**Assistente financeiro** (especificação 009): `AssistantLauncher`, montado no layout
+`(dashboard)`, mostra um botão fixo (no celular, acima do botão de novo lançamento; no desktop,
+no canto inferior direito) só para premium ativo com o assistente ligado (`GET /api/assistant/quota`).
+O painel lateral (`Sheet`) começa uma conversa nova a cada abertura e mostra, conforme a cota:
+indisponibilidade (desligado ou teto de custo), a tela de consentimento (aceite com
+`POST /api/assistant/consent`), as sugestões prontas e a conversa. A pergunta é enviada em
+streaming SSE (`lib/assistant-stream.ts` e `useAssistantChat`): o texto aparece aos poucos, cada
+ferramenta mostra o rótulo enquanto roda, as tabelas vêm do evento `tool_end` (valores em dinheiro
+respeitam o modo de ocultar valores) e a fonte ("Baseado em N transações de outubro") leva a
+`/transactions` com `startDate`, `endDate`, `categoryId`, `accountId`, `type` e `tab`, sem link
+quando o filtro foi texto livre. Cota esgotada mostra o horário de renovação; com uma pergunta em
+andamento o envio fica bloqueado; erro no meio do stream mantém o texto já recebido e mostra o erro.
+O aviso "O assistente pode errar. Confira valores importantes." fica fixo no rodapé do painel.
 
 ### 4.5 Portal de Administração — `src/Frontends/MoneyManager.Backoffice`
 

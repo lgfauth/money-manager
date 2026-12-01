@@ -12,6 +12,7 @@ import { WhatsNewModal } from "@/components/layout/whats-new-modal";
 import { InvoiceImportWatcher } from "@/components/invoice-imports/invoice-import-watcher";
 import { ReceiptFab } from "@/components/receipts/ReceiptFab";
 import { ReceiptConfirmationModal } from "@/components/receipts/ReceiptConfirmationModal";
+import { AssistantLauncher } from "@/components/assistant/assistant-launcher";
 import type { ReceiptAnalysisResult } from "@/types/receipt";
 import { useUnlinkedTargets } from "@/hooks/use-unlinked-targets";
 import { removeLegacyPushServiceWorker } from "@/lib/legacy-service-worker-cleanup";
@@ -99,6 +100,7 @@ export default function DashboardLayout({
       />
       <WhatsNewModal />
       <InvoiceImportWatcher />
+      <AssistantLauncher />
     </div>
   );
 }

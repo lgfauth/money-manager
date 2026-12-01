@@ -85,6 +85,30 @@ async function fetchWithAuth<T>(
   return body as T;
 }
 
+/**
+ * URL e cabeçalhos de autenticação para chamadas que não cabem no apiClient, como o streaming
+ * SSE do assistente (a resposta é lida aos poucos, não como JSON único).
+ */
+export function buildAuthenticatedRequest(path: string): {
+  url: string;
+  headers: Record<string, string>;
+} {
+  const token = useAuthStore.getState().token;
+  return {
+    url: `${API_URL}${path}`,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  };
+}
+
+/** Encerra a sessão expirada (401) da mesma forma que o apiClient. */
+export function expireSession(): never {
+  useAuthStore.getState().logout();
+  if (typeof window !== "undefined") {
+    window.location.href = "/login";
+  }
+  throw createApiClientError(401, "Sessao expirada. Faca login novamente.");
+}
+
 export const apiClient = {
   get: <T>(path: string) => fetchWithAuth<T>(path),
 

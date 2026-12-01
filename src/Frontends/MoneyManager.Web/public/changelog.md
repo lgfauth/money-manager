@@ -1,6 +1,13 @@
-# Versão 1.4.1-beta
+# Versão 1.5.0-beta
 
 *Lançamento: 1 de dezembro de 2026*
+
+---
+
+## ✨ Novidades
+
+### 💬 Assistente financeiro (beta, para assinantes Premium)
+Pergunte sobre as suas finanças em linguagem natural, como "quanto gastei com mercado em outubro?" ou "quando vence a fatura do cartão?". O assistente consulta os seus lançamentos, saldos, faturas e categorias e responde com os números calculados pelo MoneyManager, mostrando tabelas e de onde vieram os valores, com um link para ver as transações. A resposta aparece enquanto é escrita, e você vê qual consulta está sendo feita. São algumas perguntas por dia, e o painel mostra quantas ainda restam. No primeiro uso, o assistente explica como os seus dados são usados e pede o seu aceite. Ele pode errar: confira valores importantes. O assistente está sendo liberado aos poucos.
 
 ---
 
@@ -10,7 +17,7 @@
 Ao excluir sua conta, o MoneyManager passa a apagar tudo o que guardava sobre você: além de contas, transações, categorias, orçamentos e recorrentes, também são apagados cartões de crédito, faturas e compras no cartão, bancos conectados, assinatura, configurações de saúde financeira, patrimônio, histórico mensal, preferências e relatos enviados. Antes, parte desses dados ficava guardada mesmo depois da exclusão.
 
 ### 🔢 Contagem e aviso antes de excluir a conta mostram tudo
-O total de registros mostrado antes da exclusão passa a somar todos os dados que serão apagados, e não só contas, transações, categorias, orçamentos e recorrentes. O aviso da página de perfil também passa a listar tudo o que é excluído.
+O total de registros mostrado antes da exclusão passa a somar todos os dados que serão apagados, e não só contas, transações, categorias, orçamentos e recorrentes. O aviso da página de perfil também passa a listar tudo o que é excluído, inclusive as conversas com o assistente.
 
 ### 🏦 Compartilhamento com os bancos é encerrado ao excluir a conta
 Ao excluir sua conta, o MoneyManager tenta encerrar o compartilhamento de dados (Open Finance) de cada banco conectado antes de apagar as conexões. Se não for possível encerrar algum deles, a exclusão continua normalmente e seus dados são apagados mesmo assim.

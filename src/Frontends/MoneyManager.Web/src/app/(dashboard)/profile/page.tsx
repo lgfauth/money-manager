@@ -417,7 +417,8 @@ export default function ProfilePage() {
                       bancos conectados, assinatura, saúde financeira e
                       patrimônio;
                     </li>
-                    <li>preferências e relatos enviados.</li>
+                    <li>preferências e relatos enviados;</li>
+                    <li>conversas com o assistente financeiro.</li>
                   </ul>
                 </div>
 

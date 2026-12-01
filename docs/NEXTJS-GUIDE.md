@@ -79,6 +79,7 @@ components/
   recurring/
   reports/
   lgpd/
+  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent
 config/
   constants.ts      ← app-wide constants (DEFAULT_PAGE_SIZE, DEFAULT_CURRENCY, COLOR_PRESETS)
   currencies.ts     ← supported currencies
@@ -93,7 +94,9 @@ i18n/
   config.ts         ← next-intl configuration (locale list, default locale)
   request.ts        ← server-side locale resolution for next-intl
 lib/
-  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object)
+  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); buildAuthenticatedRequest/expireSession for streaming calls
+  assistant-stream.ts ← SSE reader for the assistant (fetch + ReadableStream, parseSseBlock)
+  assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link
   api-errors.ts     ← ApiClientError class + error message extraction
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
@@ -111,6 +114,7 @@ stores/
   money-privacy-store.ts
   settings-store.ts
   ui-store.ts
+  assistant-store.ts ← assistant panel open state and current conversation (messages being streamed)
 types/
   transaction.ts    ← TypeScript interfaces mirroring API DTOs
   account.ts
@@ -177,6 +181,15 @@ Page / Component → Domain hook → apiClient → Operational API
 1. The `apiClient` object (`lib/api-client.ts`) wraps `fetch` with auth headers and error normalization. Forms with passwords or API keys must declare `method="post"`: without hydrated JS, the default GET would put the secret in the URL.
 2. Each domain has a dedicated hook file (`hooks/use-*.ts`) that calls `apiClient` through TanStack Query.
 3. Pages and components import only the hook — they should not call `apiClient` directly. (Current exceptions to clean up: `(dashboard)/onboarding/page.tsx` and `(dashboard)/report/page.tsx`.)
+4. **Streaming (SSE).** Responses read as they arrive cannot go through `apiClient`, which waits for
+   a single JSON body. The assistant uses `lib/assistant-stream.ts`: a `fetch` POST with the same
+   auth as `apiClient` (`buildAuthenticatedRequest`, `credentials: "include"`, `expireSession()` on
+   401), `response.body.getReader()` with a `TextDecoder({ stream: true })` buffer split on blank
+   lines, and `parseSseBlock` for `event:`/`data:` lines. A non-OK status (refusals before the
+   stream opens) becomes `ApiClientError`, like any API call. The hook (`useAssistantChat` in
+   `hooks/use-assistant.ts`) owns the request (`AbortController`) and applies each event to the
+   Zustand store (`assistant-store.ts`); components only read the store and call the hook. Server
+   state that the stream changes (remaining quota) is updated with `queryClient.setQueryData`.
 
 #### MoneyManager.Backoffice
 
@@ -497,6 +510,7 @@ Existing stores:
 - `money-privacy-store.ts` — whether monetary values are hidden
 - `settings-store.ts` — persisted user display preferences (currency, locale)
 - `ui-store.ts` — sidebar open/collapsed state
+- `assistant-store.ts` — assistant panel open state, current conversation id and its messages (client-side chat state, updated by the streaming events)
 
 ### 3.7 Adding a Protected Route
 

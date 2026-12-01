@@ -1,0 +1,116 @@
+// Tipos do assistente financeiro (especificação 009), espelhando os DTOs da API Operacional.
+
+export type AssistantUnavailableReason = "disabled" | "cost_cap_reached";
+
+/** GET /api/assistant/quota — AssistantQuotaResponseDto */
+export interface AssistantQuotaDto {
+  dailyQuota: number;
+  used: number;
+  remaining: number;
+  /** Instante (UTC) da renovação: meia-noite de Brasília. */
+  resetsAt: string;
+  isAvailable: boolean;
+  unavailableReason: AssistantUnavailableReason | null;
+  consentAccepted: boolean;
+  /** Versão atual do texto de consentimento, enviada no aceite. */
+  consentVersion: string;
+  consentAcceptedAt: string | null;
+}
+
+export type AssistantColumnKind = "text" | "money" | "date" | "number";
+
+export interface AssistantDisplayColumnDto {
+  key: string;
+  label: string;
+  kind: AssistantColumnKind;
+}
+
+/** Fonte de uma tabela e os filtros que a página /transactions aceita pela URL. */
+export interface AssistantDisplaySourceDto {
+  itemCount: number;
+  startDate: string | null;
+  endDate: string | null;
+  categoryId: string | null;
+  accountId: string | null;
+  /** "Income" ou "Expense", como o filtro type da página. */
+  transactionType: string | null;
+  /** "bank" ou "card". */
+  tab: string | null;
+  hasTextFilter: boolean;
+}
+
+/** Tabela montada pela API a partir do resultado de uma ferramenta (evento tool_end). */
+export interface AssistantDisplayBlockDto {
+  toolName: string;
+  title: string;
+  columns: AssistantDisplayColumnDto[];
+  /** Valores em texto invariante (dinheiro como "1234.56", datas como "2026-10-01"). */
+  rows: Record<string, string | null>[];
+  source: AssistantDisplaySourceDto | null;
+}
+
+// --- Eventos do streaming (SSE) ---
+
+export interface AssistantToolStartEvent {
+  toolUseId: string;
+  toolName: string;
+  label: string;
+}
+
+export interface AssistantToolEndEvent {
+  toolUseId: string;
+  toolName: string;
+  isSuccess: boolean;
+  display: AssistantDisplayBlockDto | null;
+}
+
+export interface AssistantTextDeltaEvent {
+  text: string;
+}
+
+export interface AssistantDoneEvent {
+  conversationId: string;
+  messageId: string;
+  status: "Ok" | "Refused";
+  remainingQuota: number;
+  costUsd: number | null;
+}
+
+export interface AssistantErrorEvent {
+  conversationId: string | null;
+  messageId: string | null;
+  status: "Error" | "Timeout";
+  errorCode: string;
+  message: string;
+}
+
+export type AssistantStreamEvent =
+  | { event: "tool_start"; data: AssistantToolStartEvent }
+  | { event: "tool_end"; data: AssistantToolEndEvent }
+  | { event: "text_delta"; data: AssistantTextDeltaEvent }
+  | { event: "done"; data: AssistantDoneEvent }
+  | { event: "error"; data: AssistantErrorEvent };
+
+// --- Estado do painel ---
+
+export interface AssistantToolActivity {
+  toolUseId: string;
+  label: string;
+  isRunning: boolean;
+  isSuccess: boolean;
+}
+
+export type AssistantChatStatus = "streaming" | "ok" | "refused" | "error";
+
+export interface AssistantChatMessage {
+  /** Id local; a resposta recebe também o id da API no evento done/error. */
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  status: AssistantChatStatus;
+  tools: AssistantToolActivity[];
+  displayBlocks: AssistantDisplayBlockDto[];
+  /** Mensagem de erro mostrada abaixo do texto já recebido. */
+  errorMessage?: string;
+  messageId?: string;
+}

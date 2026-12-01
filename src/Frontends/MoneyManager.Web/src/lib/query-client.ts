@@ -49,6 +49,7 @@ export const queryKeys = {
     ["financial-health", "snapshots", year] as const,
   financialHealthScore: ["financial-health", "score"] as const,
   subscription: ["subscription"] as const,
+  assistantQuota: ["assistant", "quota"] as const,
   bankConnections: ["bank-connections"] as const,
   bankConnectionInvite: ["bank-connections", "invite"] as const,
   bankConnectionsAvailable: ["bank-connections", "available"] as const,
