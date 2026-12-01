@@ -29,6 +29,8 @@ public class AccountDeletionServiceTests
     private readonly IMonthlySnapshotRepository _monthlySnapshotRepo;
     private readonly ISubscriptionRepository _subscriptionRepo;
     private readonly IRepository<UserReport> _userReportRepo;
+    private readonly IBankMcpClient _bankMcpClient;
+    private readonly IEncryptionService _encryptionService;
     private readonly AccountDeletionService _service;
 
     // Repositórios na ordem de exclusão esperada (definição 008), com o nome da coleção
@@ -36,6 +38,10 @@ public class AccountDeletionServiceTests
 
     private const string UserId = "user-abc";
     private const string Password = "senha123";
+    private const string EncryptedApiKey = "chave-criptografada";
+    private const string ApiKey = "chave-banco-mcp-em-claro";
+    private const string UserEmail = "pessoa@exemplo.com";
+    private const string UserName = "Pessoa Exemplo";
 
     public AccountDeletionServiceTests()
     {
@@ -100,7 +106,12 @@ public class AccountDeletionServiceTests
             ("user_reports", _userReportRepo),
         ];
 
-        _service = new AccountDeletionService(_unitOfWork, _logger);
+        _bankMcpClient = Substitute.For<IBankMcpClient>();
+        _encryptionService = Substitute.For<IEncryptionService>();
+        _encryptionService.Decrypt(EncryptedApiKey).Returns(ApiKey);
+        _bankConnectionRepo.GetByUserIdAsync(UserId).Returns(Array.Empty<BankConnection>());
+
+        _service = new AccountDeletionService(_unitOfWork, _bankMcpClient, _encryptionService, _logger);
     }
 
     public static TheoryData<string> AllCollectionNames()
@@ -391,6 +402,129 @@ public class AccountDeletionServiceTests
         Assert.Equal(0, WarningLogCount());
     }
 
+    // --- Revogação do Open Finance ---
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WithBankConnectionsAndKey_ShouldRevokeEachConsentBeforeDeleting()
+    {
+        // Arrange
+        ArrangeExistingUser(bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1", "item-2");
+
+        // Act
+        var result = await _service.DeleteUserAccountAsync(UserId, Password);
+
+        // Assert
+        Assert.True(result);
+        await _bankMcpClient.Received(1).DisconnectAsync(ApiKey, "item-1", Arg.Any<CancellationToken>());
+        await _bankMcpClient.Received(1).DisconnectAsync(ApiKey, "item-2", Arg.Any<CancellationToken>());
+        Received.InOrder(() =>
+        {
+            _bankMcpClient.DisconnectAsync(ApiKey, "item-1", Arg.Any<CancellationToken>());
+            _bankMcpClient.DisconnectAsync(ApiKey, "item-2", Arg.Any<CancellationToken>());
+            _bankConnectionRepo.DeleteManyByUserIdAsync(UserId);
+            _recurringRepo.DeleteManyByUserIdAsync(UserId);
+            _userRepo.DeleteAsync(UserId);
+        });
+        AssertLogsHaveNoPersonalData();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WhenFirstRevocationFails_ShouldTryOthersAndCompleteDeletion()
+    {
+        // Arrange
+        ArrangeExistingUser(bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1", "item-2");
+        _bankMcpClient.DisconnectAsync(ApiKey, "item-1", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new HttpRequestException($"falha com a chave {ApiKey}")));
+
+        // Act
+        var result = await _service.DeleteUserAccountAsync(UserId, Password);
+
+        // Assert
+        Assert.True(result);
+        await _bankMcpClient.Received(1).DisconnectAsync(ApiKey, "item-2", Arg.Any<CancellationToken>());
+        await _bankConnectionRepo.Received(1).DeleteManyByUserIdAsync(UserId);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        var warning = Assert.Single(WarningLogs());
+        var message = warning.GetArguments()[2]!.ToString()!;
+        Assert.Contains(UserId, message);
+        Assert.Contains(nameof(HttpRequestException), message);
+        AssertLogsHaveNoPersonalData();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WithBankConnectionsAndNoKey_ShouldSkipRevocationAndCompleteDeletion()
+    {
+        // Arrange
+        ArrangeExistingUser(bankMcpApiKey: null);
+        ArrangeBankConnections("item-1");
+
+        // Act
+        var result = await _service.DeleteUserAccountAsync(UserId, Password);
+
+        // Assert
+        Assert.True(result);
+        await _bankMcpClient.DidNotReceiveWithAnyArgs().DisconnectAsync(default!, default!, default);
+        await _bankConnectionRepo.Received(1).DeleteManyByUserIdAsync(UserId);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        Assert.Single(WarningLogs());
+        AssertLogsHaveNoPersonalData();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WithUndecryptableKey_ShouldSkipRevocationAndCompleteDeletion()
+    {
+        // Arrange
+        ArrangeExistingUser(bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1");
+        _encryptionService.Decrypt(EncryptedApiKey)
+            .Returns(_ => throw new System.Security.Cryptography.CryptographicException("chave inválida"));
+
+        // Act
+        var result = await _service.DeleteUserAccountAsync(UserId, Password);
+
+        // Assert
+        Assert.True(result);
+        await _bankMcpClient.DidNotReceiveWithAnyArgs().DisconnectAsync(default!, default!, default);
+        await _bankConnectionRepo.Received(1).DeleteManyByUserIdAsync(UserId);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        var warning = Assert.Single(WarningLogs());
+        Assert.Contains(nameof(System.Security.Cryptography.CryptographicException), warning.GetArguments()[2]!.ToString());
+        AssertLogsHaveNoPersonalData();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WithoutBankConnections_ShouldNotCallBankMcp()
+    {
+        // Arrange
+        ArrangeExistingUser(bankMcpApiKey: EncryptedApiKey);
+
+        // Act
+        var result = await _service.DeleteUserAccountAsync(UserId, Password);
+
+        // Assert
+        Assert.True(result);
+        await _bankMcpClient.DidNotReceiveWithAnyArgs().DisconnectAsync(default!, default!, default);
+        _encryptionService.DidNotReceiveWithAnyArgs().Decrypt(default!);
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsync_WithWrongPassword_ShouldNotRevokeConsents()
+    {
+        // Arrange
+        ArrangeExistingUser("senha-correta", bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1");
+
+        // Act
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => _service.DeleteUserAccountAsync(UserId, "senha-errada"));
+
+        // Assert
+        await _bankMcpClient.DidNotReceiveWithAnyArgs().DisconnectAsync(default!, default!, default);
+        await _bankConnectionRepo.DidNotReceive().GetByUserIdAsync(Arg.Any<string>());
+    }
+
     private static void ArrangeCount(object repository, long count)
     {
         // Cada repositório implementa IRepository<T> para a sua entidade; a configuração é feita por reflexão
@@ -401,10 +535,38 @@ public class AccountDeletionServiceTests
         countTask.Returns(Task.FromResult(count));
     }
 
-    private void ArrangeExistingUser(string password = Password)
+    private void ArrangeExistingUser(string password = Password, string? bankMcpApiKey = null)
     {
-        var user = new User { Id = UserId, PasswordHash = BCrypt.Net.BCrypt.HashPassword(password) };
+        var user = new User
+        {
+            Id = UserId,
+            Name = UserName,
+            Email = UserEmail,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
+            BankMcpApiKey = bankMcpApiKey,
+        };
         _userRepo.GetByIdAsync(UserId).Returns(user);
+    }
+
+    private void ArrangeBankConnections(params string[] externalConnectionIds)
+    {
+        var connections = externalConnectionIds
+            .Select(id => new BankConnection { UserId = UserId, ExternalConnectionId = id })
+            .ToArray();
+        _bankConnectionRepo.GetByUserIdAsync(UserId).Returns(connections);
+    }
+
+    private void AssertLogsHaveNoPersonalData()
+    {
+        foreach (var call in _logger.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log)))
+        {
+            var message = call.GetArguments()[2]!.ToString()!;
+            Assert.DoesNotContain(ApiKey, message);
+            Assert.DoesNotContain(EncryptedApiKey, message);
+            Assert.DoesNotContain(UserEmail, message);
+            Assert.DoesNotContain(UserName, message);
+            Assert.Null(call.GetArguments()[3]);
+        }
     }
 
     private void AssertNothingDeleted()

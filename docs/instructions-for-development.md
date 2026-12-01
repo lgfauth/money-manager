@@ -270,7 +270,10 @@ Destaques:
   recusado com 400 enquanto houver conexões) ou abrir a vinculação de contas.
 - **Assinaturas / pagamento** (`Subscriptions`) — cobrança via gateway EfiBank.
 - **Fluxo LGPD** (`AccountDeletion`) — após conferir a senha, o `AccountDeletionService`
-  apaga fisicamente, por consulta filtrada por `userId`, os dados do usuário em todas as
+  tenta revogar no Banco MCP (`IBankMcpClient.DisconnectAsync`, com a chave do usuário) o
+  consentimento de cada conexão bancária ativa; falha na revogação (usuário sem chave, chave
+  ilegível ou expirada, serviço fora do ar) não interrompe a exclusão e fica em log só com o ID
+  do usuário, o ID da conexão e o tipo do erro. Em seguida, apaga fisicamente, por consulta filtrada por `userId`, os dados do usuário em todas as
   coleções da lista única `UserDataCollections` (`Application/Services/UserDataCollections.cs`),
   nesta ordem: origens (`bank_connections`, `recurring_transactions`,
   `credit_card_invoice_import_files`, `credit_card_invoice_imports`), lançamentos e faturas

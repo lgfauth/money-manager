@@ -12,6 +12,9 @@ Ao excluir sua conta, o MoneyManager passa a apagar tudo o que guardava sobre vo
 ### 🔢 Contagem e aviso antes de excluir a conta mostram tudo
 O total de registros mostrado antes da exclusão passa a somar todos os dados que serão apagados, e não só contas, transações, categorias, orçamentos e recorrentes. O aviso da página de perfil também passa a listar tudo o que é excluído.
 
+### 🏦 Compartilhamento com os bancos é encerrado ao excluir a conta
+Ao excluir sua conta, o MoneyManager tenta encerrar o compartilhamento de dados (Open Finance) de cada banco conectado antes de apagar as conexões. Se não for possível encerrar algum deles, a exclusão continua normalmente e seus dados são apagados mesmo assim.
+
 ---
 
 # Versão 1.4.0-beta

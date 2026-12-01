@@ -1,3 +1,4 @@
+using MoneyManager.Domain.Entities;
 using MoneyManager.Domain.Interfaces;
 using Microsoft.Extensions.Logging;
 
@@ -12,11 +13,19 @@ public interface IAccountDeletionService
 public class AccountDeletionService : IAccountDeletionService
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IBankMcpClient _bankMcpClient;
+    private readonly IEncryptionService _encryptionService;
     private readonly ILogger<AccountDeletionService> _logger;
 
-    public AccountDeletionService(IUnitOfWork unitOfWork, ILogger<AccountDeletionService> logger)
+    public AccountDeletionService(
+        IUnitOfWork unitOfWork,
+        IBankMcpClient bankMcpClient,
+        IEncryptionService encryptionService,
+        ILogger<AccountDeletionService> logger)
     {
         _unitOfWork = unitOfWork;
+        _bankMcpClient = bankMcpClient;
+        _encryptionService = encryptionService;
         _logger = logger;
     }
 
@@ -47,6 +56,8 @@ public class AccountDeletionService : IAccountDeletionService
 
         try
         {
+            // Antes de apagar as conexões bancárias, tenta revogar o consentimento no Banco MCP
+            await RevokeBankConsentsAsync(userId, user);
             await LogExternalSubscriptionAsync(userId);
 
             // Exclui os dados do usuário em todas as coleções da lista única, na ordem definida,
@@ -67,6 +78,69 @@ public class AccountDeletionService : IAccountDeletionService
         {
             _logger.LogError(ex, "Erro ao deletar conta do usuário {UserId}", userId);
             throw new Exception("Erro ao deletar conta. Por favor, tente novamente.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Tenta revogar no Banco MCP o consentimento de cada conexão bancária ativa do usuário.
+    /// Falhas (usuário sem chave, chave inválida ou expirada, serviço fora do ar) não
+    /// interrompem a exclusão: ficam em log só com o ID do usuário, o ID da conexão e o tipo
+    /// do erro, e os dados locais são apagados em seguida.
+    /// </summary>
+    private async Task RevokeBankConsentsAsync(string userId, User user)
+    {
+        // O repositório já ignora conexões desconectadas (IsDeleted), cujo consentimento foi
+        // revogado na própria desconexão
+        var connections = (await _unitOfWork.BankConnections.GetByUserIdAsync(userId))
+            .Where(c => !c.IsDeleted && !string.IsNullOrWhiteSpace(c.ExternalConnectionId))
+            .ToList();
+        if (connections.Count == 0)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(user.BankMcpApiKey))
+        {
+            _logger.LogWarning(
+                "Exclusão de conta: {ConnectionCount} conexão(ões) bancária(s) sem chave do Banco MCP; consentimento não revogado. UserId: {UserId}",
+                connections.Count,
+                userId);
+            return;
+        }
+
+        string apiKey;
+        try
+        {
+            apiKey = _encryptionService.Decrypt(user.BankMcpApiKey);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Exclusão de conta: chave do Banco MCP não pôde ser lida ({ErrorType}); consentimento não revogado. UserId: {UserId}",
+                ex.GetType().Name,
+                userId);
+            return;
+        }
+
+        foreach (var connection in connections)
+        {
+            try
+            {
+                await _bankMcpClient.DisconnectAsync(apiKey, connection.ExternalConnectionId, CancellationToken.None);
+                _logger.LogInformation(
+                    "Exclusão de conta: consentimento revogado no Banco MCP. UserId: {UserId}, ConnectionId: {ConnectionId}",
+                    userId,
+                    connection.Id);
+            }
+            catch (Exception ex)
+            {
+                // A exceção não vai para o log para não arriscar expor a chave ou dados da resposta
+                _logger.LogWarning(
+                    "Exclusão de conta: falha ao revogar consentimento no Banco MCP ({ErrorType}). UserId: {UserId}, ConnectionId: {ConnectionId}",
+                    ex.GetType().Name,
+                    userId,
+                    connection.Id);
+            }
         }
     }
 
