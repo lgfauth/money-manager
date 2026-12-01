@@ -22,5 +22,9 @@ public interface IUnitOfWork : IDisposable
     IBankConnectionRepository BankConnections { get; }
     ICreditCardInvoiceImportRepository CreditCardInvoiceImports { get; }
     ICreditCardInvoiceImportFileRepository CreditCardInvoiceImportFiles { get; }
+    IAssistantConversationRepository AssistantConversations { get; }
+    IAssistantMessageRepository AssistantMessages { get; }
+    IAssistantPromptRepository AssistantPrompts { get; }
+    IAssistantSettingsRepository AssistantSettings { get; }
     Task<int> SaveChangesAsync();
 }

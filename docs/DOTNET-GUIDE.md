@@ -561,7 +561,8 @@ Rules:
 - Every entity must have `IsDeleted` for soft delete
 - Use `[BsonElement("camelCase")]` for all fields
 - Use `[BsonIgnoreExtraElements]` on the class
-- The `Id` must use `[BsonId]` + `[BsonRepresentation(BsonType.ObjectId)]`
+- The `Id` must use `[BsonId]` + `[BsonRepresentation(BsonType.ObjectId)]`. Exception: a global single-document configuration (e.g. `AssistantSettings`) uses a fixed string id and its own repository outside `IRepository<T>`
+- `decimal` fields that will be summed in a MongoDB aggregation (e.g. `AssistantMessage.CostUsd`) must use `[BsonRepresentation(BsonType.Decimal128)]`: the driver stores `decimal` as a string by default, and `$sum` ignores strings
 
 ### 3.6 Adding Validation
 

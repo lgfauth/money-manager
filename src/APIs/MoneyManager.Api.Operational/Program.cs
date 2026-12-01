@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Configuration;
@@ -70,6 +71,11 @@ builder.Services.AddSingleton<ISpreadsheetTextExtractor, MoneyManager.Infrastruc
 // (100 segundos, o tempo limite padrão do HttpClient)
 builder.Services.AddAnthropicClient(TimeSpan.FromSeconds(100));
 builder.Services.AddScoped<IReceiptAnalysisService, AnthropicReceiptAnalysisService>();
+
+// Assistente financeiro (especificação 009): limites técnicos e tabela de preços da seção "Assistant"
+var assistantOptions = builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions();
+builder.Services.AddSingleton(assistantOptions);
+builder.Services.AddSingleton<IAssistantCostCalculator, AssistantCostCalculator>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
 builder.Services.AddHttpClient("efiBank")

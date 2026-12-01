@@ -281,11 +281,13 @@ Destaques:
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
-  `user_reports`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
+  `user_reports`) e, por fim, as conversas com o assistente (`assistant_messages`,
+  `assistant_conversations`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
   exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
   `ExternalSubscriptionId`, isso fica registrado em log só com o ID do usuário. Ficam fora do
-  fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio.
+  fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio, e
+  `assistant_prompts` e `assistant_settings`, que são globais e não têm usuário.
   A contagem mostrada antes da exclusão (`GET /api/accountdeletion/data-count`) soma, com
   `CountByUserIdAsync` (contagem no banco, sem carregar documentos), todas as coleções da lista.
   Concluída a exclusão, o `AccountDeletionController` encerra a sessão como no logout: revoga o
@@ -463,11 +465,18 @@ Services (um por feature, com a interface no mesmo arquivo), DTOs em
 `DTOs/Request` e `DTOs/Response` e Validators FluentValidation. Também abriga
 serviços sem dependência de infraestrutura, como
 `TokenBlacklistService`, e as interfaces `IPaymentGateway`/`IEncryptionService`.
+O assistente financeiro (especificação 009, em construção e desligado por padrão) fica em
+`Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
+do loop e tabela de preços por modelo em dólares por milhão de tokens) e
+`AssistantCostCalculator` (custo de uma resposta a partir dos tokens de entrada, saída, escrita e
+leitura de cache; devolve nulo para modelo sem preço).
 Expõe `InternalsVisibleTo` para o projeto de testes.
 
 ### `MoneyManager.Infrastructure`
 Implementações concretas: `Data/` (`MongoContext`, `MongoSettings`, `Migrations/`
-com `MigrationRunner` e migrations versionadas), `Repositories/`, `Security/`
+com `MigrationRunner` e migrations versionadas — `20261201_01_AssistantDefaults` cria as
+configurações do assistente, desligado, e a versão 1 do system prompt, sem sobrescrever o que já
+existir), `Repositories/`, `Security/`
 (`TokenService`), `Services/` (`AesEncryptionService`, `BankMcpClient`,
 `EfiBankPaymentGateway`, `AI/AnthropicReceiptAnalysisService`,
 `AI/AnthropicInvoiceDocumentAnalysisService`, `AI/AnthropicServiceCollectionExtensions` —
@@ -509,12 +518,17 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `PatrimonyBucket` | Balde de patrimônio (reserva de emergência ou FIRE) |
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
+| `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
+| `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
+| `AssistantPrompt` | Versão do system prompt do assistente (uma única ativa; global, sem usuário) — coleção `assistant_prompts` |
+| `AssistantSettings` | Documento único (`_id = "global"`) com liga/desliga, modelo, cota diária, teto de custo mensal e limiar de alerta de erro, editado pelo operador (global, sem usuário) — coleção `assistant_settings` |
 
 Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `RecurrenceFrequency`, `InvoiceStatus`, `CreditCardTransactionType`,
 `BankConnectionStatus`, `SubscriptionStatus`, `PlanType`, `UserStatus`,
 `OnboardingStrategy`, `InvoiceImportStatus`, `InvoiceImportSourceType`,
-`InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`.
+`InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`,
+`AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`.
 
 ---
 
@@ -631,7 +645,8 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
 - **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `Efi__*`
-  (EfiBank). A API key do Banco MCP (Pluggy) é informada
+  (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
+  tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`. A API key do Banco MCP (Pluggy) é informada
   por cada usuário e salva criptografada.
 
 As variáveis acima são verificadas na subida de cada serviço (`EnvironmentRequirements`). Uma variável

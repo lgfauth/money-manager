@@ -48,7 +48,8 @@ public static class UserDataCollections
 {
     /// <summary>
     /// Coleções na ordem de exclusão: primeiro as origens que geram dados novos, depois
-    /// lançamentos e faturas, depois cadastros e, por fim, preferências e demais dados.
+    /// lançamentos e faturas, depois cadastros, preferências e demais dados e, por fim, as
+    /// conversas com o assistente.
     /// O usuário não entra na lista: ele é apagado por último, à parte.
     /// </summary>
     public static IReadOnlyList<UserDataCollection> All { get; } =
@@ -77,6 +78,10 @@ public static class UserDataCollections
         Create<MonthlySnapshot>("monthly_snapshots", u => u.MonthlySnapshots),
         Create<Subscription>("subscriptions", u => u.Subscriptions),
         Create<UserReport>("user_reports", u => u.UserReports),
+
+        // Assistente financeiro: mensagens antes das conversas a que pertencem
+        Create<AssistantMessage>("assistant_messages", u => u.AssistantMessages),
+        Create<AssistantConversation>("assistant_conversations", u => u.AssistantConversations),
     ];
 
     /// <summary>

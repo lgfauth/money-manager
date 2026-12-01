@@ -2,6 +2,8 @@ using MongoDB.Driver;
 using MongoDB.Bson;
 using System.Security.Authentication;
 using MoneyManager.Infrastructure.Data.Migrations;
+using MoneyManager.Domain.Entities;
+using MoneyManager.Domain.Enums;
 using MoneyManager.Infrastructure.Repositories;
 
 namespace MoneyManager.Infrastructure.Data;
@@ -330,7 +332,98 @@ public class MongoContext
             Builders<MoneyManager.Domain.Entities.Subscription>.IndexKeys.Ascending(s => s.ExternalSubscriptionId),
             new CreateIndexOptions { Sparse = true }
         ));
+
+        await CreateAssistantCollectionsAndIndexesAsync(collectionNames);
     }
+
+    /// <summary>
+    /// Coleções e índices do assistente financeiro (especificação 009). O documento de
+    /// configurações e o prompt inicial são criados pela migração <c>20261201_01_AssistantDefaults</c>.
+    /// </summary>
+    private async Task CreateAssistantCollectionsAndIndexesAsync(List<string> collectionNames)
+    {
+        foreach (var name in new[]
+        {
+            AssistantConversationRepository.CollectionName,
+            AssistantMessageRepository.CollectionName,
+            AssistantPromptRepository.CollectionName,
+            AssistantSettingsRepository.CollectionName,
+        })
+        {
+            if (!collectionNames.Contains(name))
+            {
+                await _database.CreateCollectionAsync(name);
+            }
+        }
+
+        var conversations = _database.GetCollection<AssistantConversation>(AssistantConversationRepository.CollectionName);
+        // Lista de conversas do usuário, da mais recente para a mais antiga
+        await conversations.Indexes.CreateOneAsync(new CreateIndexModel<AssistantConversation>(
+            Builders<AssistantConversation>.IndexKeys
+                .Ascending(c => c.UserId)
+                .Descending(c => c.LastMessageAt)
+        ));
+
+        var messages = _database.GetCollection<AssistantMessage>(AssistantMessageRepository.CollectionName);
+        // Histórico de uma conversa
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<AssistantMessage>(
+            Builders<AssistantMessage>.IndexKeys
+                .Ascending(m => m.ConversationId)
+                .Ascending(m => m.CreatedAt)
+        ));
+        // Cota do dia, exclusão LGPD e filtro por usuário no Backoffice
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<AssistantMessage>(
+            Builders<AssistantMessage>.IndexKeys
+                .Ascending(m => m.UserId)
+                .Ascending(m => m.CreatedAt)
+        ));
+        // Métricas do Dashboard por período, por avaliação e por status
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<AssistantMessage>(
+            Builders<AssistantMessage>.IndexKeys.Ascending(m => m.CreatedAt)
+        ));
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<AssistantMessage>(
+            Builders<AssistantMessage>.IndexKeys
+                .Ascending("feedback.rating")
+                .Ascending(m => m.CreatedAt)
+        ));
+        await messages.Indexes.CreateOneAsync(new CreateIndexModel<AssistantMessage>(
+            Builders<AssistantMessage>.IndexKeys
+                .Ascending(m => m.Status)
+                .Ascending(m => m.CreatedAt)
+        ));
+        await messages.Indexes.CreateOneAsync(BuildAssistantProcessingIndex());
+
+        var prompts = _database.GetCollection<AssistantPrompt>(AssistantPromptRepository.CollectionName);
+        await prompts.Indexes.CreateOneAsync(new CreateIndexModel<AssistantPrompt>(
+            Builders<AssistantPrompt>.IndexKeys.Ascending(p => p.IsActive)
+        ));
+        await prompts.Indexes.CreateOneAsync(new CreateIndexModel<AssistantPrompt>(
+            Builders<AssistantPrompt>.IndexKeys.Ascending(p => p.Version),
+            new CreateIndexOptions { Unique = true }
+        ));
+    }
+
+    /// <summary>Nome do índice que permite uma única pergunta em andamento por usuário.</summary>
+    public const string AssistantProcessingIndexName = "userId_processing_unique";
+
+    /// <summary>
+    /// Índice único parcial sobre <c>userId</c>, válido só para perguntas do usuário em andamento
+    /// (<c>role = User</c> e <c>status = Processing</c>). Uma segunda pergunta simultânea do mesmo
+    /// usuário falha na inserção com chave duplicada; a regra vale com qualquer número de instâncias.
+    /// </summary>
+    public static CreateIndexModel<AssistantMessage> BuildAssistantProcessingIndex() =>
+        new(
+            Builders<AssistantMessage>.IndexKeys.Ascending(m => m.UserId),
+            new CreateIndexOptions<AssistantMessage>
+            {
+                Name = AssistantProcessingIndexName,
+                Unique = true,
+                PartialFilterExpression = new BsonDocument
+                {
+                    { "role", AssistantMessageRole.User.ToString() },
+                    { "status", AssistantMessageStatus.Processing.ToString() },
+                },
+            });
 
     public async Task TestConnectionAsync()
     {
@@ -352,7 +445,8 @@ public class MongoContext
         var migrations = new IMigration[]
         {
             new Migration_20260326_01_Initial(),
-            new Migration_20260416_01_CreditCards()
+            new Migration_20260416_01_CreditCards(),
+            new Migration_20261201_01_AssistantDefaults()
         };
 
         await runner.RunAsync(migrations);
