@@ -287,6 +287,9 @@ Destaques:
   fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio.
   A contagem mostrada antes da exclusão (`GET /api/accountdeletion/data-count`) soma, com
   `CountByUserIdAsync` (contagem no banco, sem carregar documentos), todas as coleções da lista.
+  Concluída a exclusão, o `AccountDeletionController` encerra a sessão como no logout: revoga o
+  `jti` do token em uso no `ITokenBlacklistService` e remove os cookies `mm_access_token` e
+  `mm_refresh_token`.
   O teste `UserDataCollectionsTests` falha quando uma entidade de `Domain/Entities` com `UserId`
   não está na lista nem em `UserDataCollections.Exceptions` (com justificativa).
 - **ExceptionHandlingMiddleware** — erros padronizados no formato `ApiErrorResponse`

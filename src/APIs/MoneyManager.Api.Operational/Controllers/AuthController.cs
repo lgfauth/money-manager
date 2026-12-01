@@ -6,7 +6,6 @@ using MoneyManager.Application.Services;
 using FluentValidation;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Presentation.Extensions;
-using System.IdentityModel.Tokens.Jwt;
 
 namespace MoneyManager.Presentation.Controllers;
 
@@ -123,18 +122,8 @@ public class AuthController : ControllerBase
     [Authorize]
     public IActionResult Logout()
     {
-        // Revoga o access token atual para que não seja reutilizado antes de expirar
-        var jti = User.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
-        var expClaim = User.FindFirst(System.Security.Claims.ClaimTypes.Expiration)?.Value
-                    ?? User.FindFirst("exp")?.Value;
-        if (jti != null && long.TryParse(expClaim, out var expUnix))
-        {
-            var expiry = DateTimeOffset.FromUnixTimeSeconds(expUnix).UtcDateTime;
-            _blacklist.Revoke(jti, expiry);
-        }
-
-        Response.Cookies.Delete("mm_access_token", new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.None });
-        Response.Cookies.Delete("mm_refresh_token", new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.None });
+        // Revoga o access token atual para que não seja reutilizado antes de expirar e remove os cookies
+        HttpContext.EndSession(_blacklist);
         return NoContent();
     }
 

@@ -11,10 +11,12 @@ namespace MoneyManager.Presentation.Controllers;
 public class AccountDeletionController : ControllerBase
 {
     private readonly IAccountDeletionService _accountDeletionService;
+    private readonly ITokenBlacklistService _blacklist;
 
-    public AccountDeletionController(IAccountDeletionService accountDeletionService)
+    public AccountDeletionController(IAccountDeletionService accountDeletionService, ITokenBlacklistService blacklist)
     {
         _accountDeletionService = accountDeletionService;
+        _blacklist = blacklist;
     }
 
     [HttpGet("test")]
@@ -58,6 +60,9 @@ public class AccountDeletionController : ControllerBase
 
         if (result)
         {
+            // O usuário não existe mais: encerra a sessão como no logout (token revogado e cookies removidos)
+            HttpContext.EndSession(_blacklist);
+
             return Ok(new
             {
                 message = "Conta deletada com sucesso",

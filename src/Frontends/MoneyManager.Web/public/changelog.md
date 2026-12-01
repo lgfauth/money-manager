@@ -15,6 +15,9 @@ O total de registros mostrado antes da exclusão passa a somar todos os dados qu
 ### 🏦 Compartilhamento com os bancos é encerrado ao excluir a conta
 Ao excluir sua conta, o MoneyManager tenta encerrar o compartilhamento de dados (Open Finance) de cada banco conectado antes de apagar as conexões. Se não for possível encerrar algum deles, a exclusão continua normalmente e seus dados são apagados mesmo assim.
 
+### 🔒 Sessão encerrada por completo ao excluir a conta
+Depois de excluir a conta, o acesso que estava aberto no navegador é encerrado também no servidor e deixa de funcionar na hora, sem esperar expirar.
+
 ---
 
 # Versão 1.4.0-beta

@@ -209,7 +209,7 @@ Segue Clean Architecture com as seguintes camadas:
 
 ## ✨ Recursos Implementados
 
-- ✅ Autenticação JWT (cookie httpOnly) com BCrypt e revogação no logout
+- ✅ Autenticação JWT (cookie httpOnly) com BCrypt e revogação no logout e na exclusão de conta
 - ✅ Contas, categorias, transações, orçamentos e transações recorrentes
 - ✅ Cartões de crédito com faturas e parcelamento
 - ✅ Relatórios com regime de competência ou caixa

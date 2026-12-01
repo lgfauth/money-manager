@@ -779,7 +779,7 @@ external integration, add its requirement to the matching lists. When reading a 
 
 - **Rate limiting on auth endpoints**: Fixed-window limiter (10 req/min) applied to the `auth` policy on login/register endpoints.
 
-- **Token blacklist for logout**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime.
+- **Token blacklist for logout and account deletion**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime. `HttpContext.EndSession(blacklist)` (`Extensions/SessionTerminationExtensions.cs`) revokes the current JTI and deletes the `mm_access_token` and `mm_refresh_token` cookies; it is used by `AuthController.Logout` and, after a successful deletion, by `AccountDeletionController.DeleteAccount`. The list is per instance and lost on restart, which is acceptable while the API runs as a single instance (the access token expires in 1 hour and the refresh token stops working once the user is gone).
 
 - **HttpClient from factory**: External integrations use `IHttpClientFactory.CreateClient("<name>")` — never `new HttpClient()`. The Anthropic SDK client is built by `AddAnthropicClient` on the factory's `"anthropic"` client.
 
