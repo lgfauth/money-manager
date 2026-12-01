@@ -47,6 +47,17 @@ async function request<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+// Erro HTTP de uma chamada POST, com o status para tratar casos como 403 (mesma mensagem de antes)
+export class AdminApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
 async function postJson<TResponse, TBody>(path: string, body: TBody): Promise<TResponse> {
   const token = getAdminToken();
   const response = await fetch(`${API_URL}${resolvePath(path)}`, {
@@ -66,7 +77,7 @@ async function postJson<TResponse, TBody>(path: string, body: TBody): Promise<TR
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `HTTP ${response.status}`);
+    throw new AdminApiError(text || `HTTP ${response.status}`, response.status);
   }
 
   return response.json() as Promise<TResponse>;
@@ -361,6 +372,35 @@ export async function fullResyncBankConnections(
   return postJson<BankFullResyncResult, { reason: string; targetUserId?: string }>(
     "/api/admin/maintenance/bank-connections/full-resync",
     { reason, targetUserId: targetUserId || undefined },
+  );
+}
+
+export type OrphanUserDataCollectionResult = {
+  collectionName: string;
+  orphanUserIds: number;
+  documents: number;
+};
+
+export type OrphanUserDataCleanupResult = {
+  executed: boolean;
+  totalDocuments: number;
+  orphanUserIds: number;
+  collections: OrphanUserDataCollectionResult[];
+};
+
+// Dados órfãos de contas excluídas: a simulação só conta, por coleção (Operator).
+export async function simulateOrphanUserDataCleanup(reason: string): Promise<OrphanUserDataCleanupResult> {
+  return postJson<OrphanUserDataCleanupResult, { reason: string }>(
+    "/api/admin/maintenance/orphan-user-data/simulate",
+    { reason },
+  );
+}
+
+// Apaga definitivamente os dados órfãos (somente Admin; 403 para os demais papéis).
+export async function deleteOrphanUserData(reason: string): Promise<OrphanUserDataCleanupResult> {
+  return postJson<OrphanUserDataCleanupResult, { reason: string }>(
+    "/api/admin/maintenance/orphan-user-data/delete",
+    { reason },
   );
 }
 

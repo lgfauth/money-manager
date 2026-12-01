@@ -197,6 +197,10 @@ Page component → admin-api.ts → /api/proxy → Admin API
    checked-in `railway.admin.toml` sets this build
    argument from `ADMIN_API_URL`; review this limitation when deploying. The login
    route still uses `ADMIN_API_URL` server-side.
+5. `postJson` throws `AdminApiError` (an `Error` with the HTTP `status`, same message as before) for
+   non-OK responses other than 401, so a page can react to a specific status — e.g. the
+   orphan user-data cleanup in `financial-maintenance` shows "Somente Admin pode executar a limpeza"
+   on 403.
 
 ---
 

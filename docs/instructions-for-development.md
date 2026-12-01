@@ -442,7 +442,9 @@ Portal leve para operadores (Next.js 16 / React 19). Estrutura em `src/app` com
 grupo `(secure)`, `login` e rotas `api` (`login`, `logout` e o proxy
 `api/proxy/[...path]`). Páginas: Overview (saúde do sistema), Jobs (status e
 disparo manual de workers), Auditoria, Documentos (editor Markdown), Erros e
-latência, Manutenção financeira e Assinaturas. Autenticação com JWT de sessão curta
+latência, Manutenção financeira (inclui a seção "Dados órfãos de contas excluídas": simulação
+obrigatória com o mesmo motivo antes de habilitar a exclusão, confirmação com o total e
+recomendação de backup) e Assinaturas. Autenticação com JWT de sessão curta
 (~15 min) e sem dependências de componentes de UI externos.
 
 ---

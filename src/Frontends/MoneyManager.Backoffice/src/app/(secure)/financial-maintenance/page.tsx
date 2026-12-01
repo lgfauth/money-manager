@@ -2,18 +2,22 @@
 
 import { useState } from "react";
 import {
+  AdminApiError,
   createMissingOpenInvoices,
+  deleteOrphanUserData,
   fullResyncBankConnections,
   migrateCreditCardInvoices,
   migrateOpenBankingCategories,
   recalculateInvoices,
   recategorizeOpenBankingTransactions,
   reconcileCreditCards,
+  simulateOrphanUserDataCleanup,
   type AdminCommandResult,
   type BankFullResyncResult,
   type FinancialMaintenanceSummary,
   type OpenBankingCategoriesMigrationResult,
   type OpenBankingRecategorizeResult,
+  type OrphanUserDataCleanupResult,
 } from "@/lib/admin-api";
 
 type CommandName =
@@ -93,6 +97,81 @@ export default function FinancialMaintenancePage() {
       setResyncResult(null);
     } finally {
       setResyncRunning(false);
+    }
+  }
+
+  const [orphanReason, setOrphanReason] = useState("");
+  const [orphanRunning, setOrphanRunning] = useState<"simulate" | "delete" | null>(null);
+  const [orphanError, setOrphanError] = useState<string | null>(null);
+  const [orphanSimulation, setOrphanSimulation] = useState<OrphanUserDataCleanupResult | null>(null);
+  // Motivo usado na simulação: mudar o motivo exige nova simulação antes de executar
+  const [orphanSimulatedReason, setOrphanSimulatedReason] = useState<string | null>(null);
+  const [orphanDeletion, setOrphanDeletion] = useState<OrphanUserDataCleanupResult | null>(null);
+
+  const canDeleteOrphans =
+    orphanRunning === null &&
+    orphanSimulation !== null &&
+    orphanSimulation.totalDocuments > 0 &&
+    orphanSimulatedReason === orphanReason.trim();
+
+  async function runOrphanSimulation() {
+    if (orphanReason.trim().length < 10) {
+      setOrphanError("Informe uma justificativa com pelo menos 10 caracteres.");
+      return;
+    }
+
+    setOrphanRunning("simulate");
+    setOrphanError(null);
+    setOrphanDeletion(null);
+
+    try {
+      const response = await simulateOrphanUserDataCleanup(orphanReason.trim());
+      setOrphanSimulation(response);
+      setOrphanSimulatedReason(orphanReason.trim());
+    } catch (requestError) {
+      setOrphanError(
+        requestError instanceof Error ? requestError.message : "Falha ao simular a limpeza de dados órfãos",
+      );
+      setOrphanSimulation(null);
+      setOrphanSimulatedReason(null);
+    } finally {
+      setOrphanRunning(null);
+    }
+  }
+
+  async function runOrphanDeletion() {
+    if (!canDeleteOrphans || !orphanSimulation) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Confirma apagar definitivamente ${orphanSimulation.totalDocuments} documento(s) órfão(s) ` +
+        `de ${orphanSimulation.orphanUserIds} usuário(s) inexistente(s)?\n\n` +
+        "Esta ação não pode ser desfeita. Recomenda-se fazer backup do banco antes de continuar.",
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setOrphanRunning("delete");
+    setOrphanError(null);
+
+    try {
+      const response = await deleteOrphanUserData(orphanReason.trim());
+      setOrphanDeletion(response);
+      // A simulação deixa de valer depois da execução: nova execução exige nova simulação
+      setOrphanSimulation(null);
+      setOrphanSimulatedReason(null);
+    } catch (requestError) {
+      if (requestError instanceof AdminApiError && requestError.status === 403) {
+        setOrphanError("Somente Admin pode executar a limpeza.");
+      } else {
+        setOrphanError(
+          requestError instanceof Error ? requestError.message : "Falha ao executar a limpeza de dados órfãos",
+        );
+      }
+    } finally {
+      setOrphanRunning(null);
     }
   }
 
@@ -412,6 +491,53 @@ export default function FinancialMaintenancePage() {
       </article>
 
       <article className="card">
+        <h2>Dados órfãos de contas excluídas</h2>
+        <p className="muted">
+          Encontra documentos das coleções de dados de usuário cujo identificador de usuário não corresponde
+          a nenhum usuário existente (sobras de contas excluídas). Documentos sem identificador de usuário
+          nunca são considerados. Primeiro simule para ver as quantidades por coleção; a exclusão é
+          definitiva, exige o papel Admin e só fica disponível após uma simulação com o mesmo motivo. Faça
+          backup do banco antes de executar.
+        </p>
+        <div className="form-grid">
+          <label className="field">
+            <span>Justificativa</span>
+            <textarea
+              placeholder="Motivo operacional da acao (minimo 10 caracteres)"
+              value={orphanReason}
+              onChange={(event) => setOrphanReason(event.target.value)}
+            />
+          </label>
+          <div className="actions">
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={orphanRunning !== null}
+              onClick={() => runOrphanSimulation()}
+            >
+              {orphanRunning === "simulate" ? "Simulando..." : "Simular"}
+            </button>
+            <button
+              className="btn btn-danger"
+              type="button"
+              disabled={!canDeleteOrphans}
+              onClick={() => runOrphanDeletion()}
+            >
+              {orphanRunning === "delete" ? "Excluindo..." : "Excluir dados órfãos"}
+            </button>
+          </div>
+          {orphanSimulation && orphanSimulatedReason !== orphanReason.trim() && (
+            <p className="muted">O motivo mudou: simule novamente para habilitar a exclusão.</p>
+          )}
+          {orphanError && <p className="error">{orphanError}</p>}
+        </div>
+        {orphanSimulation && (
+          <OrphanUserDataResultView title="Simulação (nada foi apagado)" result={orphanSimulation} />
+        )}
+        {orphanDeletion && <OrphanUserDataResultView title="Exclusão executada" result={orphanDeletion} />}
+      </article>
+
+      <article className="card">
         <h2>Ultimo Resultado</h2>
         {!result && !error && <p className="muted">Nenhuma acao executada ainda.</p>}
         {result && (
@@ -433,5 +559,57 @@ export default function FinancialMaintenancePage() {
         )}
       </article>
     </section>
+  );
+}
+
+function OrphanUserDataResultView({ title, result }: { title: string; result: OrphanUserDataCleanupResult }) {
+  const collections = result.collections.filter((collection) => collection.documents > 0);
+  const documentsLabel = result.executed ? "Documentos apagados" : "Documentos órfãos";
+
+  return (
+    <div className="stack">
+      <strong>{title}</strong>
+      <div className="grid-compact">
+        <div className="card">
+          <strong>{documentsLabel}</strong>
+          <p>{result.totalDocuments}</p>
+        </div>
+        <div className="card">
+          <strong>Usuários inexistentes</strong>
+          <p>{result.orphanUserIds}</p>
+        </div>
+      </div>
+      {collections.length === 0 ? (
+        <p className="muted">Nenhum dado órfão encontrado.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="audit-table">
+            <thead>
+              <tr>
+                <th>Coleção</th>
+                <th>Usuários inexistentes</th>
+                <th>{documentsLabel}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collections.map((collection) => (
+                <tr key={collection.collectionName}>
+                  <td>{collection.collectionName}</td>
+                  <td>{collection.orphanUserIds}</td>
+                  <td>{collection.documents}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>Total</th>
+                <th>{result.orphanUserIds}</th>
+                <th>{result.totalDocuments}</th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
