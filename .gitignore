@@ -27,6 +27,9 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
+# Pasta contendo arquivos de teste
+*.docs/_teste/
+
 # Visual Studio cache/options directory
 .vs/
 
