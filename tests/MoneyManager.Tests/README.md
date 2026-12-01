@@ -20,16 +20,18 @@ tests/MoneyManager.Tests/
 ├── Application/
 │   └── Services/
 │       ├── AccountServiceTests.cs              # 13 testes
-│       ├── AccountDeletionServiceTests.cs      # 5 testes
+│       ├── AccountDeletionServiceTests.cs      # 53 testes (exclusão nas 17 coleções, ordem, falha/repetição, contagem, Open Finance)
 │       ├── AuthServiceTests.cs                 # 3 testes
 │       ├── BudgetServiceTests.cs               # 18 testes
 │       ├── CategoryServiceTests.cs             # 2 testes
 │       ├── CreditCardServiceTests.cs           # 8 testes
 │       ├── FinancialHealthServiceTests.cs      # 16 testes
 │       ├── OnboardingServiceTests.cs           # 7 testes
+│       ├── OrphanUserDataCleanupServiceTests.cs # 8 testes (limpeza de dados órfãos do Backoffice)
 │       ├── RecurringTransactionServiceTests.cs # 11 testes
 │       ├── ReportServiceTests.cs               # 5 testes
 │       ├── TransactionServiceTests.cs          # 13 testes
+│       ├── UserDataCollectionsTests.cs         # 5 testes (cobertura da lista única de coleções LGPD)
 │       ├── UserProfileServiceTests.cs          # 9 testes
 │       └── UserSettingsServiceTests.cs         # 6 testes
 ├── Domain/
@@ -38,6 +40,7 @@ tests/MoneyManager.Tests/
 │       └── RecurringTransactionBsonTests.cs    # 1 teste
 ├── Presentation/
 │   └── Controllers/
+│       ├── AccountDeletionControllerTests.cs   # 6 testes (encerramento da sessão na exclusão)
 │       ├── FinancialHealthControllerTests.cs   # 8 testes
 │       └── UsersControllerTests.cs             # 1 teste
 └── MoneyManager.Tests.csproj
@@ -100,7 +103,10 @@ dotnet test --filter "MethodName=CreateAsync_WithValidRequest_ShouldCreateAccoun
 | `FinancialHealthEntityTests` | 7 |
 | `UserSettingsService` | 6 |
 | `ReportService` | 5 |
-| `AccountDeletionService` | 5 |
+| `AccountDeletionService` | 53 |
+| `OrphanUserDataCleanupService` | 8 |
+| `AccountDeletionController` | 6 |
+| `UserDataCollections` | 5 |
 | `AuthService` | 3 |
 | `CategoryService` | 2 |
 | `UsersController` | 1 |

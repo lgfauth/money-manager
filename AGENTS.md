@@ -78,7 +78,8 @@ Arquivo: `src/Frontends/MoneyManager.Web/public/changelog.md` (exibido no modal 
 
 - `dotnet build MoneyManager.sln` sem erros, quando o backend for alterado (o `dotnet test`
   já compila; não é preciso rodar os dois em sequência).
-- Se a feature persiste dados de usuário, inclua-a no fluxo LGPD (`AccountDeletionService`).
+- Se a feature persiste dados de usuário, inclua a coleção na lista única `UserDataCollections`,
+  usada pelo fluxo LGPD (`AccountDeletionService`); o teste de cobertura falha se ela ficar de fora.
 - Ao remover uma feature, remova-a em todos os pontos: frontend, backend, worker, testes e docs.
 
 ## Convenções essenciais
@@ -92,7 +93,8 @@ Arquivo: `src/Frontends/MoneyManager.Web/public/changelog.md` (exibido no modal 
     nunca dentro dos services.
   - Toda query passa por repositório via `IUnitOfWork`; toda query de dados de usuário filtra por `UserId`.
   - Erros por exceções específicas tratadas no `ExceptionHandlingMiddleware` (não há Result pattern).
-  - Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD e na desvinculação bancária.
+  - Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na limpeza de dados
+    órfãos do Backoffice e na desvinculação bancária.
   - DTOs com sufixo `RequestDto` / `ResponseDto`; tudo `async/await`, sem `.Result`/`.Wait()`.
   - Sem CQRS, MediatR ou AutoMapper; não adicione pacotes NuGet/npm sem pedido explícito.
 - **Frontend Web:** dados do servidor via hooks TanStack Query em `src/hooks` (componentes não

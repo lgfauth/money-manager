@@ -31,7 +31,7 @@ entre tarefas; veja o [guia SDD](../docs/SPEC-MONEY.md).
    (patch para correções, minor para funcionalidades; mesmo dia → acrescente na versão do topo).
    Mudanças só internas (refatoração, testes, docs, CI) não entram no changelog.
 4. **Validação final:** com backend alterado, `dotnet build MoneyManager.sln` sem erros; dados de usuário novos entram no
-   fluxo LGPD (`AccountDeletionService`); features removidas saem de todos os pontos.
+   fluxo LGPD pela lista única `UserDataCollections` (`AccountDeletionService`); features removidas saem de todos os pontos.
 
 ## Arquitetura — Clean Architecture
 - Domain contém entidades e contratos; Application contém services, DTOs e validators;
@@ -45,7 +45,8 @@ entre tarefas; veja o [guia SDD](../docs/SPEC-MONEY.md).
   `ConcurrencyException`…) convertidas pelo middleware — não há Result/Union pattern.
 - Acesso a dados usa repositórios (`IUnitOfWork`); garanta isolamento por `UserId`.
   Ao buscar por ID, confira a propriedade antes de usar o resultado.
-- Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD e na desvinculação bancária.
+- Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na limpeza de dados
+  órfãos do Backoffice e na desvinculação bancária.
 - Tudo async/await, sem `.Result`/`.Wait()`.
 - Nomes em inglês (PascalCase/camelCase); comentários, logs e commits em português.
 - DTOs com sufixo `RequestDto` / `ResponseDto`; interfaces com prefixo `I`.
