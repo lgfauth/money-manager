@@ -6,6 +6,7 @@ using MoneyManager.Api.Administration.Models;
 using MoneyManager.Api.Administration.Services;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Configuration;
@@ -48,6 +49,15 @@ builder.Services.AddScoped<ISubscriptionService, SubscriptionService>();
 builder.Services.AddScoped<IOpenBankingCategoryMigrationService, OpenBankingCategoryMigrationService>();
 builder.Services.AddScoped<IOrphanUserDataCleanupService, OrphanUserDataCleanupService>();
 builder.Services.AddScoped<IValidator<ActivatePremiumRequestDto>, ActivatePremiumValidator>();
+
+// Assistente financeiro (especificação 009): configurações e versões do prompt. A tabela de preços
+// (Assistant:Pricing) limita os modelos que podem ser escolhidos e deve ser igual à da API Operacional.
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(
+    builder.Configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>() ?? new AssistantOptions());
+builder.Services.AddScoped<IAssistantAdminService, AssistantAdminService>();
+builder.Services.AddScoped<IValidator<AssistantSettingsUpdateRequestDto>, AssistantSettingsUpdateValidator>();
+builder.Services.AddScoped<IValidator<AssistantPromptCreateRequestDto>, AssistantPromptCreateValidator>();
 
 var adminIssuer = builder.Configuration["AdminAuth:Issuer"] ?? "MoneyManager.Admin";
 var adminAudience = builder.Configuration["AdminAuth:Audience"] ?? "MoneyManager.Admin.Users";

@@ -346,7 +346,7 @@ Destaques:
 
 API interna, exclusiva de operadores/administradores; não acessível pelo frontend
 do usuário. Controllers: `Auth`, `AdminJobs`, `AdminMaintenance`,
-`AdminObservability`, `AdminSubscriptions`, `Documents`.
+`AdminObservability`, `AdminSubscriptions`, `AdminAssistant`, `Documents`.
 
 Destaques:
 
@@ -367,6 +367,23 @@ Destaques:
   exigem `reason` com pelo menos 10 caracteres e gravam auditoria com o alvo `all`. A execução é
   interrompida se nenhum usuário for lido. Em produção, executar só após conferir a simulação e
   fazer backup.
+- **Assistente financeiro** (`AdminAssistantController` → `AssistantAdminService`, na
+  Application; especificação 009) — `GET` e `PUT /api/admin/assistant/settings` (liga/desliga,
+  modelo, cota diária, teto de custo mensal e limiar de alerta de erro; o `GET` traz também
+  `availableModels`), `GET` e `POST /api/admin/assistant/prompts` (lista as versões do system
+  prompt e cria a próxima, desativada) e `POST /api/admin/assistant/prompts/{version}/activate`
+  (ativa a versão e desativa a anterior; versão inexistente → `404`). Leitura com a política
+  `AdminViewer`; alteração só com `AdminAdmin`. O `PUT` é validado por
+  `AssistantSettingsUpdateValidator` (modelo presente em `Assistant:Pricing`, cota de 1 a 50, teto
+  maior que zero e até US$ 10.000, limiar de 1% a 100%) e a criação por
+  `AssistantPromptCreateValidator` (conteúdo obrigatório até 20.000 caracteres, anotação até 500);
+  inválido → `400`. Toda alteração grava auditoria com o alvo `assistant`
+  (`assistant/settings/update` com o valor anterior e o novo, `assistant/prompts/create` com o
+  tamanho do conteúdo e a versão criada, `assistant/prompts/activate` com a versão anterior e a
+  nova); o conteúdo do prompt nunca vai para a auditoria. A API Operacional lê as configurações e o
+  prompt ativo a cada pergunta, então a alteração vale na pergunta seguinte, sem reiniciar. A
+  tabela `Assistant:Pricing` do `appsettings.json` do Backoffice deve ser igual à da API
+  Operacional (um teste compara as duas).
 - **CORS restrito** às origens de `ADMIN_PORTAL_ALLOWED_ORIGINS`.
 - Edição de **documentos legais** (termos de uso e política de privacidade) em
   Markdown, renderizados com `Markdig`.
@@ -481,7 +498,8 @@ grupo `(secure)`, `login` e rotas `api` (`login`, `logout` e o proxy
 disparo manual de workers), Auditoria, Documentos (editor Markdown), Erros e
 latência, Manutenção financeira (inclui a seção "Dados órfãos de contas excluídas": simulação
 obrigatória com o mesmo motivo antes de habilitar a exclusão, confirmação com o total e
-recomendação de backup) e Assinaturas. Autenticação com JWT de sessão curta
+recomendação de backup), Assinaturas e Assistente → Configurações (`/assistant/settings`:
+liga/desliga, modelo, cota, teto e limiar; lista, criação e ativação de versões do prompt). Autenticação com JWT de sessão curta
 (~15 min) e sem dependências de componentes de UI externos.
 
 ---
@@ -691,7 +709,9 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
 - **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
-  tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`. A API key do Banco MCP (Pluggy) é informada
+  tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
+  `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa
+  ser mudado nos dois serviços ao mesmo tempo. A API key do Banco MCP (Pluggy) é informada
   por cada usuário e salva criptografada.
 
 As variáveis acima são verificadas na subida de cada serviço (`EnvironmentRequirements`). Uma variável

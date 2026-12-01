@@ -7,7 +7,7 @@ The monorepo contains two Next.js applications under `src/Frontends/`:
 | Project | Path | Purpose | Next.js | React |
 |---|---|---|---|---|
 | **MoneyManager.Web** | `src/Frontends/MoneyManager.Web` | User-facing personal finance app (transactions, budgets, accounts, credit cards, reports, settings, PWA) | 16.4.3 | 19.1 |
-| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents) | 16.4.3 | 19.2 |
+| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, assistant settings) | 16.4.3 | 19.2 |
 
 ### Key differences between the two apps
 
@@ -131,6 +131,8 @@ app/
     audit/
     documents/      ← list + documents/[slug] Markdown editor
     subscriptions/
+    assistant/
+      settings/     ← assistant on/off, model, quota, cost cap and system prompt versions
   api/              ← Next.js API routes
     login/          ← sets the admin auth cookie
     logout/
@@ -141,7 +143,7 @@ app/
 components/
   logout-button.tsx
 lib/
-  admin-api.ts      ← fetch helpers for the admin API (request, postJson, putJson, deleteJson)
+  admin-api.ts      ← fetch helpers for the admin API (request, postJson, putJson)
   admin-auth.ts     ← auth token helpers (httpOnly cookie, no JS access)
 types/
   subscription.ts
@@ -197,10 +199,10 @@ Page component → admin-api.ts → /api/proxy → Admin API
    checked-in `railway.admin.toml` sets this build
    argument from `ADMIN_API_URL`; review this limitation when deploying. The login
    route still uses `ADMIN_API_URL` server-side.
-5. `postJson` throws `AdminApiError` (an `Error` with the HTTP `status`, same message as before) for
-   non-OK responses other than 401, so a page can react to a specific status — e.g. the
+5. `postJson` and `putJson` throw `AdminApiError` (an `Error` with the HTTP `status`, same message as
+   before) for non-OK responses other than 401, so a page can react to a specific status — e.g. the
    orphan user-data cleanup in `financial-maintenance` shows "Somente Admin pode executar a limpeza"
-   on 403.
+   on 403, and `assistant/settings` tells read-only roles that only Admin can change the assistant.
 
 ---
 

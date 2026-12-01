@@ -197,6 +197,14 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `GET /api/assistant/quota` - Perguntas usadas e restantes no dia (Brasília), horário de renovação, disponibilidade e situação do consentimento. Só premium
 - `POST /api/assistant/consent` - Aceite do consentimento do assistente (`{ "version": "..." }`, a versão devolvida por `/quota`; `400` se não for a atual). Só premium
 
+### Backoffice — Assistente (API de Backoffice, porta 5243)
+
+- `GET /api/admin/assistant/settings` - Liga/desliga, modelo, cota diária, teto de custo mensal, limiar de alerta e modelos disponíveis (qualquer papel)
+- `PUT /api/admin/assistant/settings` - Altera as configurações (somente Admin; `400` para modelo fora da tabela de preços, cota fora de 1–50 ou teto ≤ 0). Vale na pergunta seguinte
+- `GET /api/admin/assistant/prompts` - Versões do system prompt, da mais recente para a mais antiga (qualquer papel)
+- `POST /api/admin/assistant/prompts` - Cria a próxima versão, desativada (`{ "content": "...", "notes": "..." }`; somente Admin)
+- `POST /api/admin/assistant/prompts/{version}/activate` - Ativa a versão e desativa a anterior (somente Admin; `404` se não existir)
+
 ### Dashboard
 
 - `GET /api/dashboard/summary` - Patrimônio líquido (contas − faturas em aberto) e próximos vencimentos (faturas e recorrências)

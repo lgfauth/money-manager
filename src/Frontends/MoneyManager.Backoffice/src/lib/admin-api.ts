@@ -102,7 +102,7 @@ async function putJson<TResponse, TBody>(path: string, body: TBody): Promise<TRe
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `HTTP ${response.status}`);
+    throw new AdminApiError(text || `HTTP ${response.status}`, response.status);
   }
 
   return response.json() as Promise<TResponse>;
@@ -492,6 +492,74 @@ export async function activatePremium(userId: string, durationDays: number): Pro
 export async function revokePremium(userId: string): Promise<AdminUserSubscriptionDto> {
   return postJson<AdminUserSubscriptionDto, Record<string, never>>(
     `/api/admin/subscriptions/${encodeURIComponent(userId)}/revoke`,
+    {},
+  );
+}
+
+// ── Assistente financeiro ─────────────────────────────────────────────────────
+
+export type AssistantSettings = {
+  enabled: boolean;
+  model: string;
+  dailyQuota: number;
+  monthlyCostCapUsd: number;
+  errorAlertThresholdPercent: number;
+  updatedBy: string;
+  updatedAt: string;
+  availableModels: string[];
+};
+
+export type UpdateAssistantSettingsRequest = {
+  enabled: boolean;
+  model: string;
+  dailyQuota: number;
+  monthlyCostCapUsd: number;
+  errorAlertThresholdPercent: number;
+};
+
+export type AssistantPrompt = {
+  id: string;
+  version: number;
+  content: string;
+  isActive: boolean;
+  notes?: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateAssistantPromptRequest = {
+  content: string;
+  notes?: string;
+};
+
+export type ActivateAssistantPromptResponse = {
+  previousVersion: number | null;
+  activeVersion: number;
+};
+
+export async function getAssistantSettings(): Promise<AssistantSettings> {
+  return request<AssistantSettings>("/api/admin/assistant/settings");
+}
+
+// Somente Admin (403 para os demais papéis); vale na próxima pergunta, sem reiniciar a API.
+export async function updateAssistantSettings(body: UpdateAssistantSettingsRequest): Promise<AssistantSettings> {
+  return putJson<AssistantSettings, UpdateAssistantSettingsRequest>("/api/admin/assistant/settings", body);
+}
+
+export async function getAssistantPrompts(): Promise<AssistantPrompt[]> {
+  return request<AssistantPrompt[]>("/api/admin/assistant/prompts");
+}
+
+// Cria a próxima versão desativada (somente Admin).
+export async function createAssistantPrompt(body: CreateAssistantPromptRequest): Promise<AssistantPrompt> {
+  return postJson<AssistantPrompt, CreateAssistantPromptRequest>("/api/admin/assistant/prompts", body);
+}
+
+// Ativa a versão e desativa a anterior (somente Admin).
+export async function activateAssistantPrompt(version: number): Promise<ActivateAssistantPromptResponse> {
+  return postJson<ActivateAssistantPromptResponse, Record<string, never>>(
+    `/api/admin/assistant/prompts/${version}/activate`,
     {},
   );
 }
