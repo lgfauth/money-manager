@@ -1,6 +1,9 @@
 import type {
+  AssistantChatMessage,
   AssistantColumnKind,
+  AssistantConversationMessageDto,
   AssistantDisplaySourceDto,
+  AssistantFeedbackReason,
 } from "@/types/assistant";
 
 const MONTHS = [
@@ -129,4 +132,59 @@ export function formatQuotaReset(resetsAt: string): string {
   }).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
   return `${part("hour")}h${part("minute")} de ${part("day")}/${part("month")}`;
+}
+
+/** Motivos rápidos do 👎, na ordem exibida. */
+export const ASSISTANT_FEEDBACK_REASONS: { value: AssistantFeedbackReason; label: string }[] = [
+  { value: "wrong", label: "Resposta errada" },
+  { value: "misunderstood", label: "Não entendeu a pergunta" },
+  { value: "slow", label: "Demorou demais" },
+  { value: "other", label: "Outro motivo" },
+];
+
+/**
+ * Converte o histórico da API nas mensagens do painel, para a conversa reaberta aparecer como na
+ * primeira exibição: texto, tabelas e fontes. Resposta com erro ou tempo esgotado tem gravada só a
+ * mensagem amigável, que aparece como erro. Os rótulos das ferramentas não são gravados.
+ */
+export function toChatMessages(messages: AssistantConversationMessageDto[]): AssistantChatMessage[] {
+  return messages.map((message) => {
+    if (message.role === "User") {
+      return {
+        id: message.id,
+        role: "user",
+        text: message.content,
+        status: "ok",
+        tools: [],
+        displayBlocks: [],
+      };
+    }
+
+    const isError = message.status === "Error" || message.status === "Timeout";
+    return {
+      id: message.id,
+      role: "assistant",
+      text: isError ? "" : message.content,
+      status: isError ? "error" : message.status === "Refused" ? "refused" : "ok",
+      tools: [],
+      displayBlocks: message.displayBlocks ?? [],
+      errorMessage: isError ? message.content : undefined,
+      messageId: message.id,
+      feedback: message.feedback,
+    };
+  });
+}
+
+/** "Hoje, 14:32", "Ontem, 09:05" ou "28/11/2026", no fuso do navegador. */
+export function formatConversationDate(value: string, now: Date = new Date()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+  if (days === 0) return `Hoje, ${time}`;
+  if (days === 1) return `Ontem, ${time}`;
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
 }

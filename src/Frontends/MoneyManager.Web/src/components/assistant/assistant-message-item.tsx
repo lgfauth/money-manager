@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import type { AssistantChatMessage } from "@/types/assistant";
+import { AssistantFeedback } from "./assistant-feedback";
 import { AssistantTable } from "./assistant-table";
 
 interface AssistantMessageItemProps {
@@ -64,6 +65,10 @@ export function AssistantMessageItem({ message, onNavigate }: AssistantMessageIt
           <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>{message.errorMessage}</span>
         </p>
+      )}
+
+      {message.messageId && message.status !== "streaming" && (
+        <AssistantFeedback messageId={message.messageId} feedback={message.feedback} />
       )}
     </div>
   );

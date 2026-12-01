@@ -225,6 +225,21 @@ export const invoiceImportItemSchema = z
     }
   });
 
+// Espelha AssistantConversationRenameValidator (1 a 60 caracteres, sem contar espaços nas pontas)
+export const assistantConversationTitleSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, "Informe um título")
+    .max(60, "O título deve ter no máximo 60 caracteres"),
+});
+
+// Espelha AssistantFeedbackValidator: motivo e comentário do 👎 são opcionais
+export const assistantFeedbackSchema = z.object({
+  reason: z.enum(["wrong", "misunderstood", "slow", "other"]).nullable(),
+  comment: z.string().trim().max(500, "O comentário deve ter no máximo 500 caracteres"),
+});
+
 export type LoginFormData = z.infer<typeof loginSchema>;
 export type RegisterFormData = z.infer<typeof registerSchema>;
 export type CategoryFormData = z.infer<typeof categorySchema>;
@@ -239,3 +254,5 @@ export type PayCreditCardInvoiceFormData = z.infer<typeof payCreditCardInvoiceSc
 export type UpdateCreditCardTransactionFormData = z.infer<typeof updateCreditCardTransactionSchema>;
 export type BankMcpApiKeyFormData = z.infer<typeof bankMcpApiKeySchema>;
 export type InvoiceImportItemFormData = z.infer<typeof invoiceImportItemSchema>;
+export type AssistantConversationTitleFormData = z.infer<typeof assistantConversationTitleSchema>;
+export type AssistantFeedbackFormData = z.infer<typeof assistantFeedbackSchema>;

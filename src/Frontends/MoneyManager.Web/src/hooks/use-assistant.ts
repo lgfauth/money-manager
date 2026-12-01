@@ -1,18 +1,30 @@
 "use client";
 
 import { useCallback } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { ApiClientError, getApiErrorMessage } from "@/lib/api-errors";
 import { queryKeys } from "@/lib/query-client";
 import { streamAssistantQuestion } from "@/lib/assistant-stream";
+import { toChatMessages } from "@/lib/assistant-display";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AssistantChatMessage,
+  AssistantConversationDto,
+  AssistantConversationHistoryDto,
+  AssistantFeedbackDto,
+  AssistantFeedbackRequestDto,
   AssistantQuotaDto,
   AssistantStreamEvent,
 } from "@/types/assistant";
+import type { PaginatedResponse } from "@/types/transaction";
 
 /** Tamanho máximo da pergunta (Assistant:MaxQuestionLength na API). */
 export const ASSISTANT_MAX_QUESTION_LENGTH = 500;
@@ -51,6 +63,12 @@ export function useAcceptAssistantConsent() {
 
 let activeRequest: AbortController | null = null;
 
+/** Cancela a pergunta em andamento, se houver (nova conversa ou outra conversa aberta). */
+function abortActiveRequest() {
+  activeRequest?.abort();
+  activeRequest = null;
+}
+
 function newId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -67,8 +85,7 @@ export function useAssistantChat() {
   const isSending = useAssistantStore((state) => state.isSending);
 
   const startNewConversation = useCallback(() => {
-    activeRequest?.abort();
-    activeRequest = null;
+    abortActiveRequest();
     useAssistantStore.getState().resetConversation();
   }, []);
 
@@ -144,12 +161,17 @@ export function useAssistantChat() {
                 ? { ...quota, remaining: remainingQuota, used: Math.max(quota.dailyQuota - remainingQuota, 0) }
                 : quota
             );
+            // Conversa nova ou com nova mensagem: muda a ordem da lista
+            queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
             break;
           }
           case "error": {
             finished = true;
             const { conversationId, messageId, message: errorMessage } = streamEvent.data;
-            if (conversationId) useAssistantStore.getState().setConversationId(conversationId);
+            if (conversationId) {
+              useAssistantStore.getState().setConversationId(conversationId);
+              queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
+            }
             update((message) => ({
               ...message,
               messageId: messageId ?? undefined,
@@ -210,4 +232,135 @@ export function useAssistantChat() {
   );
 
   return { messages, isSending, send, startNewConversation };
+}
+
+const CONVERSATIONS_PAGE_SIZE = 20;
+
+/** Conversas anteriores, da mais recente para a mais antiga, carregadas de 20 em 20. */
+export function useAssistantConversations(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.assistantConversations,
+    queryFn: ({ pageParam }) =>
+      apiClient.get<PaginatedResponse<AssistantConversationDto>>(
+        `/api/assistant/conversations?page=${pageParam}&pageSize=${CONVERSATIONS_PAGE_SIZE}`
+      ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined),
+    enabled,
+    staleTime: 30 * 1000,
+  });
+}
+
+type ConversationPages = InfiniteData<PaginatedResponse<AssistantConversationDto>>;
+
+let latestOpenRequest = 0;
+
+/**
+ * Reabre uma conversa do histórico no painel: busca as mensagens (sempre atualizadas, para trazer
+ * avaliações feitas depois) e cancela a pergunta em andamento, como "Nova conversa".
+ */
+export function useOpenAssistantConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (conversationId: string) => {
+      const request = ++latestOpenRequest;
+      const history = await queryClient.fetchQuery({
+        queryKey: queryKeys.assistantConversationMessages(conversationId),
+        queryFn: () =>
+          apiClient.get<AssistantConversationHistoryDto>(
+            `/api/assistant/conversations/${encodeURIComponent(conversationId)}/messages`
+          ),
+        staleTime: 0,
+      });
+      return { history, request };
+    },
+    onSuccess: ({ history, request }) => {
+      // Dois cliques seguidos: vale a última conversa escolhida
+      if (request !== latestOpenRequest) return;
+      abortActiveRequest();
+      useAssistantStore
+        .getState()
+        .loadConversation(history.conversation.id, toChatMessages(history.messages));
+    },
+    onError: (error) => {
+      // Excluída em outra aba: a lista sai de sincronia
+      if (error instanceof ApiClientError && error.statusCode === 404) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
+      }
+      toast.error(getApiErrorMessage(error, "Não foi possível abrir a conversa."));
+    },
+  });
+}
+
+/** Renomeia uma conversa e atualiza a lista sem recarregar a página. */
+export function useRenameAssistantConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, title }: { id: string; title: string }) =>
+      apiClient.patch<AssistantConversationDto>(
+        `/api/assistant/conversations/${encodeURIComponent(id)}`,
+        { title }
+      ),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData<ConversationPages>(queryKeys.assistantConversations, (data) =>
+        data
+          ? {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                items: page.items.map((item) => (item.id === conversation.id ? conversation : item)),
+              })),
+            }
+          : data
+      );
+      toast.success("Conversa renomeada.");
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
+      toast.error(getApiErrorMessage(error, "Não foi possível renomear a conversa."));
+    },
+  });
+}
+
+/** Exclui uma conversa. Se ela estiver aberta no painel, o painel passa a uma conversa nova. */
+export function useDeleteAssistantConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiClient.delete<void>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+    onSuccess: (_, id) => {
+      const store = useAssistantStore.getState();
+      if (store.conversationId === id) {
+        abortActiveRequest();
+        store.resetConversation();
+        store.setView("history");
+      }
+      queryClient.removeQueries({ queryKey: queryKeys.assistantConversationMessages(id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
+      toast.success("Conversa excluída.");
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.assistantConversations });
+      toast.error(getApiErrorMessage(error, "Não foi possível excluir a conversa."));
+    },
+  });
+}
+
+/** Grava ou troca a avaliação (👍/👎) de uma resposta e a marca na conversa aberta. */
+export function useAssistantFeedback() {
+  return useMutation({
+    mutationFn: ({ messageId, ...request }: AssistantFeedbackRequestDto & { messageId: string }) =>
+      apiClient.post<AssistantFeedbackDto>(
+        `/api/assistant/messages/${encodeURIComponent(messageId)}/feedback`,
+        request
+      ),
+    onSuccess: (feedback) => {
+      const store = useAssistantStore.getState();
+      const target = store.messages.find((message) => message.messageId === feedback.messageId);
+      if (target) store.updateMessage(target.id, (message) => ({ ...message, feedback }));
+    },
+    onError: (error) => {
+      toast.error(getApiErrorMessage(error, "Não foi possível registrar a avaliação."));
+    },
+  });
 }

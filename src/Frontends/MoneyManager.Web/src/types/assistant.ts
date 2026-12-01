@@ -49,6 +49,56 @@ export interface AssistantDisplayBlockDto {
   source: AssistantDisplaySourceDto | null;
 }
 
+// --- Conversas e avaliações ---
+
+/** Conversa na lista do painel — AssistantConversationResponseDto */
+export interface AssistantConversationDto {
+  id: string;
+  title: string;
+  messageCount: number;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+export type AssistantFeedbackRating = "up" | "down";
+
+/** Motivos rápidos do 👎, os mesmos aceitos pela API. */
+export type AssistantFeedbackReason = "wrong" | "misunderstood" | "slow" | "other";
+
+/** POST /api/assistant/messages/{id}/feedback — AssistantFeedbackRequestDto */
+export interface AssistantFeedbackRequestDto {
+  rating: AssistantFeedbackRating;
+  reason?: AssistantFeedbackReason | null;
+  comment?: string | null;
+}
+
+/** AssistantFeedbackResponseDto */
+export interface AssistantFeedbackDto {
+  messageId: string;
+  rating: AssistantFeedbackRating;
+  reason: AssistantFeedbackReason | null;
+  comment: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Mensagem do histórico — AssistantConversationMessageResponseDto */
+export interface AssistantConversationMessageDto {
+  id: string;
+  role: "User" | "Assistant";
+  content: string;
+  status: "Processing" | "Ok" | "Error" | "Timeout" | "Refused";
+  createdAt: string;
+  displayBlocks: AssistantDisplayBlockDto[];
+  feedback: AssistantFeedbackDto | null;
+}
+
+/** GET /api/assistant/conversations/{id}/messages — AssistantConversationHistoryResponseDto */
+export interface AssistantConversationHistoryDto {
+  conversation: AssistantConversationDto;
+  messages: AssistantConversationMessageDto[];
+}
+
 // --- Eventos do streaming (SSE) ---
 
 export interface AssistantToolStartEvent {
@@ -112,5 +162,9 @@ export interface AssistantChatMessage {
   displayBlocks: AssistantDisplayBlockDto[];
   /** Mensagem de erro mostrada abaixo do texto já recebido. */
   errorMessage?: string;
+  /** Id da mensagem na API; só respostas com id podem ser avaliadas. */
   messageId?: string;
+  feedback?: AssistantFeedbackDto | null;
 }
+
+export type AssistantPanelView = "chat" | "history";

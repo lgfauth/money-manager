@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, MessageSquarePlus, SendHorizontal, Sparkles } from "lucide-react";
+import { ArrowLeft, History, Loader2, MessageSquarePlus, SendHorizontal, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,8 +18,10 @@ import {
   useAssistantChat,
 } from "@/hooks/use-assistant";
 import { formatQuotaReset } from "@/lib/assistant-display";
+import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantQuotaDto } from "@/types/assistant";
 import { AssistantConsent } from "./assistant-consent";
+import { AssistantConversationList } from "./assistant-conversation-list";
 import { AssistantMessageItem } from "./assistant-message-item";
 
 /** Perguntas prontas, as do documento de origem da especificação 009. */
@@ -47,15 +49,18 @@ interface AssistantPanelProps {
 
 export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: AssistantPanelProps) {
   const { messages, isSending, send, startNewConversation } = useAssistantChat();
+  const view = useAssistantStore((state) => state.view);
+  const setView = useAssistantStore((state) => state.setView);
+  const conversationId = useAssistantStore((state) => state.conversationId);
   const acceptConsent = useAcceptAssistantConsent();
   const [question, setQuestion] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Acompanha o texto que chega aos poucos
+  // Acompanha o texto que chega aos poucos e leva ao fim da conversa reaberta
   useEffect(() => {
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [messages]);
+  }, [messages, view]);
 
   const close = () => onOpenChange(false);
   const remaining = quota?.remaining ?? 0;
@@ -98,6 +103,10 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
       );
     }
 
+    if (view === "history") {
+      return <AssistantConversationList currentConversationId={conversationId} />;
+    }
+
     return (
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 ? (
@@ -128,7 +137,8 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
     );
   };
 
-  const showComposer = !!quota?.isAvailable && quota.consentAccepted;
+  const isReady = !!quota?.isAvailable && quota.consentAccepted;
+  const showComposer = isReady && view === "chat";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -140,20 +150,44 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
             <Badge variant="secondary">Beta</Badge>
           </div>
           <SheetDescription>
-            {quota?.isAvailable && quota.consentAccepted
-              ? `${remaining} de ${quota.dailyQuota} perguntas restantes hoje`
-              : "Suas finanças em linguagem natural"}
+            {!isReady
+              ? "Suas finanças em linguagem natural"
+              : view === "history"
+                ? "Suas conversas anteriores"
+                : `${remaining} de ${quota.dailyQuota} perguntas restantes hoje`}
           </SheetDescription>
-          {messages.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="absolute top-3 right-12"
-              onClick={startNewConversation}
-            >
-              <MessageSquarePlus aria-hidden />
-              Nova conversa
-            </Button>
+          {isReady && (
+            <div className="absolute top-3 right-12 flex items-center gap-1">
+              {view === "chat" ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setView("history")}
+                  aria-label="Conversas anteriores"
+                  title="Conversas anteriores"
+                >
+                  <History aria-hidden />
+                  <span className="hidden sm:inline">Conversas</span>
+                </Button>
+              ) : (
+                <Button variant="ghost" size="sm" onClick={() => setView("chat")} aria-label="Voltar à conversa">
+                  <ArrowLeft aria-hidden />
+                  <span className="hidden sm:inline">Voltar</span>
+                </Button>
+              )}
+              {(messages.length > 0 || view === "history") && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={startNewConversation}
+                  aria-label="Nova conversa"
+                  title="Nova conversa"
+                >
+                  <MessageSquarePlus aria-hidden />
+                  <span className="hidden sm:inline">Nova</span>
+                </Button>
+              )}
+            </div>
           )}
         </SheetHeader>
 

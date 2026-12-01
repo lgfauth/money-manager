@@ -50,6 +50,10 @@ export const queryKeys = {
   financialHealthScore: ["financial-health", "score"] as const,
   subscription: ["subscription"] as const,
   assistantQuota: ["assistant", "quota"] as const,
+  // Inclui o histórico de cada conversa: invalidar a lista também refaz as mensagens
+  assistantConversations: ["assistant", "conversations"] as const,
+  assistantConversationMessages: (id: string) =>
+    ["assistant", "conversations", id, "messages"] as const,
   bankConnections: ["bank-connections"] as const,
   bankConnectionInvite: ["bank-connections", "invite"] as const,
   bankConnectionsAvailable: ["bank-connections", "available"] as const,

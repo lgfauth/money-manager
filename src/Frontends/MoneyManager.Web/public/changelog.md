@@ -9,6 +9,9 @@
 ### 💬 Assistente financeiro (beta, para assinantes Premium)
 Pergunte sobre as suas finanças em linguagem natural, como "quanto gastei com mercado em outubro?" ou "quando vence a fatura do cartão?". O assistente consulta os seus lançamentos, saldos, faturas e categorias e responde com os números calculados pelo MoneyManager, mostrando tabelas e de onde vieram os valores, com um link para ver as transações. A resposta aparece enquanto é escrita, e você vê qual consulta está sendo feita. São algumas perguntas por dia, e o painel mostra quantas ainda restam. No primeiro uso, o assistente explica como os seus dados são usados e pede o seu aceite. Ele pode errar: confira valores importantes. O assistente está sendo liberado aos poucos.
 
+### 🗂️ Conversas salvas e avaliação das respostas do assistente
+As conversas com o assistente ficam guardadas: no botão "Conversas" do painel você reabre uma conversa anterior com os textos, as tabelas e os links como apareceram da primeira vez, continua de onde parou, renomeia ou exclui. Em cada resposta, use 👍 ou 👎 para dizer se ela ajudou. No 👎 você pode, se quiser, marcar o motivo e deixar um comentário. Dá para trocar a avaliação depois, e ela continua marcada quando você reabre a conversa.
+
 ---
 
 ## 🐛 Correções e melhorias

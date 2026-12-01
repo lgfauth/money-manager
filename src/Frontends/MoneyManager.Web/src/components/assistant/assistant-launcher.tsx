@@ -2,7 +2,7 @@
 
 import { Sparkles } from "lucide-react";
 import { useIsPremium } from "@/hooks/use-subscription";
-import { useAssistantChat, useAssistantQuota } from "@/hooks/use-assistant";
+import { useAssistantQuota } from "@/hooks/use-assistant";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { AssistantPanel } from "./assistant-panel";
 
@@ -16,7 +16,6 @@ export function AssistantLauncher() {
   const quota = useAssistantQuota(isPremium);
   const isOpen = useAssistantStore((state) => state.isOpen);
   const setOpen = useAssistantStore((state) => state.setOpen);
-  const { isSending, startNewConversation } = useAssistantChat();
 
   if (!isPremium || !quota.data || quota.data.unavailableReason === "disabled") {
     // Desligado durante o uso: o painel aberto continua mostrando a indisponibilidade
@@ -26,8 +25,7 @@ export function AssistantLauncher() {
   }
 
   const open = () => {
-    // Cada abertura começa uma conversa nova (o histórico entra na próxima etapa)
-    if (!isSending) startNewConversation();
+    // Reabre na última conversa vista; "Nova conversa" e "Conversas" ficam no cabeçalho do painel
     setOpen(true);
     void quota.refetch();
   };

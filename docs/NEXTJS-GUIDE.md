@@ -79,7 +79,7 @@ components/
   recurring/
   reports/
   lgpd/
-  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent
+  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent, conversation list (open/rename/delete) and 👍/👎 feedback
 config/
   constants.ts      ← app-wide constants (DEFAULT_PAGE_SIZE, DEFAULT_CURRENCY, COLOR_PRESETS)
   currencies.ts     ← supported currencies
@@ -96,7 +96,7 @@ i18n/
 lib/
   api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); buildAuthenticatedRequest/expireSession for streaming calls
   assistant-stream.ts ← SSE reader for the assistant (fetch + ReadableStream, parseSseBlock)
-  assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link
+  assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link, history → panel messages (toChatMessages), conversation date and 👎 reasons
   api-errors.ts     ← ApiClientError class + error message extraction
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
@@ -114,7 +114,7 @@ stores/
   money-privacy-store.ts
   settings-store.ts
   ui-store.ts
-  assistant-store.ts ← assistant panel open state and current conversation (messages being streamed)
+  assistant-store.ts ← assistant panel open state, view (chat/history) and current conversation (messages being streamed or reopened)
 types/
   transaction.ts    ← TypeScript interfaces mirroring API DTOs
   account.ts
@@ -189,7 +189,10 @@ Page / Component → Domain hook → apiClient → Operational API
    stream opens) becomes `ApiClientError`, like any API call. The hook (`useAssistantChat` in
    `hooks/use-assistant.ts`) owns the request (`AbortController`) and applies each event to the
    Zustand store (`assistant-store.ts`); components only read the store and call the hook. Server
-   state that the stream changes (remaining quota) is updated with `queryClient.setQueryData`.
+   state that the stream changes (remaining quota) is updated with `queryClient.setQueryData`, and
+   the conversation list (`useInfiniteQuery`) is invalidated at the end of each answer. Reopening a
+   conversation fetches its history with `queryClient.fetchQuery` (`staleTime: 0`) and loads it into
+   the store, so the chat keeps a single source for streamed and reopened messages.
 
 #### MoneyManager.Backoffice
 
@@ -510,7 +513,7 @@ Existing stores:
 - `money-privacy-store.ts` — whether monetary values are hidden
 - `settings-store.ts` — persisted user display preferences (currency, locale)
 - `ui-store.ts` — sidebar open/collapsed state
-- `assistant-store.ts` — assistant panel open state, current conversation id and its messages (client-side chat state, updated by the streaming events)
+- `assistant-store.ts` — assistant panel open state, view (`chat`/`history`), current conversation id and its messages (client-side chat state, updated by the streaming events or loaded from a reopened conversation with `loadConversation`)
 
 ### 3.7 Adding a Protected Route
 

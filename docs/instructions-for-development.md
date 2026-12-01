@@ -529,7 +529,7 @@ react-hook-form + zod para formulários, Tailwind 4 para estilo.
 **Assistente financeiro** (especificação 009): `AssistantLauncher`, montado no layout
 `(dashboard)`, mostra um botão fixo (no celular, acima do botão de novo lançamento; no desktop,
 no canto inferior direito) só para premium ativo com o assistente ligado (`GET /api/assistant/quota`).
-O painel lateral (`Sheet`) começa uma conversa nova a cada abertura e mostra, conforme a cota:
+O painel lateral (`Sheet`) reabre na última conversa vista e mostra, conforme a cota:
 indisponibilidade (desligado ou teto de custo), a tela de consentimento (aceite com
 `POST /api/assistant/consent`), as sugestões prontas e a conversa. A pergunta é enviada em
 streaming SSE (`lib/assistant-stream.ts` e `useAssistantChat`): o texto aparece aos poucos, cada
@@ -539,6 +539,15 @@ respeitam o modo de ocultar valores) e a fonte ("Baseado em N transações de ou
 quando o filtro foi texto livre. Cota esgotada mostra o horário de renovação; com uma pergunta em
 andamento o envio fica bloqueado; erro no meio do stream mantém o texto já recebido e mostra o erro.
 O aviso "O assistente pode errar. Confira valores importantes." fica fixo no rodapé do painel.
+No cabeçalho, "Nova conversa" limpa o painel (e cancela a resposta em andamento) e "Conversas" mostra
+a lista paginada (`GET /api/assistant/conversations`, 20 por vez): abrir uma conversa busca
+`GET /api/assistant/conversations/{id}/messages` e monta textos, tabelas e fontes como na primeira
+exibição (respostas com erro ou tempo esgotado mostram só a mensagem de erro gravada); a próxima
+pergunta continua nessa conversa. Renomear (`PATCH`) e excluir (`DELETE`, com confirmação) atualizam
+a lista sem recarregar; excluir a conversa aberta leva o painel a uma conversa nova. Cada resposta
+com id tem 👍/👎 (`POST /api/assistant/messages/{id}/feedback`): o 👎 é gravado no clique e abre os
+motivos rápidos e o comentário, ambos opcionais; a avaliação pode ser trocada e aparece marcada ao
+reabrir a conversa.
 
 ### 4.5 Portal de Administração — `src/Frontends/MoneyManager.Backoffice`
 
