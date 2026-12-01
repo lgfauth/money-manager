@@ -84,6 +84,11 @@ builder.Services.AddScoped<IAssistantTool, CategorySummaryTool>();
 builder.Services.AddScoped<IAssistantTool, AccountBalancesTool>();
 builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 
+// Loop do agente: cliente do SDK próprio, com novas tentativas só para o assistente; cada tentativa
+// tem no máximo o tempo total da pergunta, que o loop também controla
+builder.Services.AddAnthropicAssistantLlmClient(assistantOptions.MaxRetries, TimeSpan.FromSeconds(assistantOptions.TimeoutSeconds));
+builder.Services.AddScoped<IAssistantService, AssistantService>();
+
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
 builder.Services.AddHttpClient("efiBank")
     .ConfigurePrimaryHttpMessageHandler(sp =>

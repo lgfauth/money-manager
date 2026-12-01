@@ -4,6 +4,7 @@ using MoneyManager.Application.Services.Assistant.Tools;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Entities;
 using MoneyManager.Domain.Enums;
+using NSubstitute;
 using Xunit;
 using static MoneyManager.Tests.Application.Services.Assistant.AssistantToolScenario;
 
@@ -157,6 +158,26 @@ public class SearchTransactionsToolTests
         Assert.Equal(60, ParseContent(result).GetProperty("quantidadeEncontrada").GetInt32());
         Assert.Equal(AssistantToolLimits.MaxDisplayRows, result.Display!.Rows.Count);
         Assert.Same(result.Source, result.Display.Source);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShouldQueryWithOneDayMarginAndCutPeriodInMemory()
+    {
+        // Arrange: o driver do Mongo converte data sem fuso pelo fuso da máquina; a consulta começa um
+        // dia antes para não perder compras gravadas à meia-noite UTC do primeiro dia
+        var unitOfWork = _scenario.CreateUnitOfWork();
+        _scenario.AddCardPurchase(UserId, "card-a", new DateTime(2026, 10, 31), 70m, "food", "Véspera");
+        _scenario.AddCardPurchase(UserId, "card-a", new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), 9m, "food", "Primeiro dia");
+        var tool = new SearchTransactionsTool(unitOfWork, Time, new SearchTransactionsToolValidator());
+
+        // Act
+        var result = await tool.ExecuteAsync(Context, Args(new { dataInicio = "2026-11-01", dataFim = "2026-11-30" }), CancellationToken.None);
+
+        // Assert
+        await unitOfWork.Transactions.Received(1).GetByUserFromDateAsync(UserId, new DateTime(2026, 10, 31));
+        await unitOfWork.CreditCardTransactions.Received(1).GetByUserFromPurchaseDateAsync(
+            UserId, new DateTime(2026, 10, 31), new DateTime(2022, 10, 31));
+        Assert.Equal("Primeiro dia", Assert.Single(Items(result)).GetProperty("descricao").GetString());
     }
 
     [Fact]

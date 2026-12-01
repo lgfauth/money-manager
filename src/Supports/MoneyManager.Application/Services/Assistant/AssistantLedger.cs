@@ -20,6 +20,8 @@ internal sealed class AssistantLedger
     // Mesma janela retroativa do ReportService para achar parcelas que ainda caem no período
     private const int MaxInstallmentLookbackMonths = 48;
 
+    private const int QueryMarginDays = 1;
+
     public const string UncategorizedId = "uncategorized";
     public const string UncategorizedName = "Sem categoria";
 
@@ -63,9 +65,13 @@ internal sealed class AssistantLedger
         var cardsTask = unitOfWork.CreditCards.GetByUserAsync(userId);
         var categoriesTask = unitOfWork.Categories.GetByUserIdAsync(userId);
         var invoicesTask = unitOfWork.CreditCardInvoices.GetByUserAsync(userId);
-        var transactionsTask = unitOfWork.Transactions.GetByUserFromDateAsync(userId, start);
+        // Um dia de margem na consulta: datas sem fuso viram UTC pelo fuso da máquina no driver do
+        // Mongo e cortariam lançamentos gravados à meia-noite UTC do primeiro dia. O recorte exato
+        // do período é feito em memória, abaixo.
+        var queryStart = start.Date.AddDays(-QueryMarginDays);
+        var transactionsTask = unitOfWork.Transactions.GetByUserFromDateAsync(userId, queryStart);
         var cardItemsTask = unitOfWork.CreditCardTransactions.GetByUserFromPurchaseDateAsync(
-            userId, start, start.AddMonths(-MaxInstallmentLookbackMonths));
+            userId, queryStart, queryStart.AddMonths(-MaxInstallmentLookbackMonths));
 
         await Task.WhenAll(settingsTask, accountsTask, cardsTask, categoriesTask, invoicesTask, transactionsTask, cardItemsTask);
 

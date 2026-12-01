@@ -191,6 +191,10 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `POST /api/credit-card-invoice-imports/{id}/confirm` - Confirma titulares e itens (editados) e cadastra as transações na fatura do mês importado (`409` se já confirmada, cartão sincronizado ou cadastro do cartão divergente; `400` para itens inválidos)
 - `DELETE /api/credit-card-invoice-imports/{id}` - Descarta a importação (`AwaitingReview` ou `Failed`)
 
+### Assistente financeiro (IA, em construção)
+
+- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; devolve a resposta completa com as tabelas das ferramentas. Só premium (`403`); desligado por padrão (`503` até o operador ligar)
+
 ### Dashboard
 
 - `GET /api/dashboard/summary` - Patrimônio líquido (contas − faturas em aberto) e próximos vencimentos (faturas e recorrências)

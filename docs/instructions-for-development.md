@@ -74,7 +74,7 @@ projetos Next.js independentes, cada um consumindo apenas a sua respectiva API.
 | Documentação de API | Swashbuckle (Swagger) — habilitado apenas em `Development` |
 | Cache | `Microsoft.Extensions.Caching.Memory` |
 | Markdown (backoffice) | `Markdig` |
-| IA (Anthropic) | SDK oficial `Anthropic` 13.8 (no `MoneyManager.Infrastructure`; API versão `2026-10-21`). Cliente registrado em um só ponto, `AddAnthropicClient` (`Services/AI/AnthropicServiceCollectionExtensions.cs`), usado pela API Operacional (100 s) e pelo Worker (10 min), sobre o `HttpClient` nomeado `"anthropic"` do `IHttpClientFactory`, com a chave de `Anthropic:ApiKey` e sem novas tentativas automáticas |
+| IA (Anthropic) | SDK oficial `Anthropic` 13.8 (no `MoneyManager.Infrastructure`; API versão `2026-10-21`). Cliente registrado em um só ponto, `AddAnthropicClient` (`Services/AI/AnthropicServiceCollectionExtensions.cs`), usado pela API Operacional (100 s) e pelo Worker (10 min), sobre o `HttpClient` nomeado `"anthropic"` do `IHttpClientFactory`, com a chave de `Anthropic:ApiKey` e sem novas tentativas automáticas. Exceção: o assistente financeiro usa um cliente próprio (`AddAnthropicAssistantLlmClient`, `HttpClient` `"anthropic-assistant"`) com `Assistant:MaxRetries` novas tentativas em 429/5xx e tempo limite `Assistant:TimeoutSeconds` |
 | Imagens (importação de fatura) | `SkiaSharp` + `SkiaSharp.NativeAssets.Linux.NoDependencies` 3.119 (no `MoneyManager.Infrastructure`; a biblioteca nativa de Linux vem no pacote, sem pacotes de sistema no Docker) |
 | Nullable / ImplicitUsings | Habilitados em todos os projetos |
 
@@ -138,7 +138,7 @@ Regras estruturais:
   entre coleções.
 - **Erros por exceção** — os services lançam exceções específicas
   (`KeyNotFoundException`, `InvalidOperationException`, `ConcurrencyException`,
-  `PremiumRequiredException`, `BankMcpKeyExpiredException`…) que o
+  `PremiumRequiredException`, `AssistantUnavailableException`, `BankMcpKeyExpiredException`…) que o
   `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
@@ -166,7 +166,7 @@ financeiras do usuário autenticado. Controllers atuais:
 `Auth`, `Users`, `Profile`, `Categories`, `Accounts`, `Transactions`, `Budgets`,
 `CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
 `FinancialHealth`, `BankConnections`, `Subscriptions`, `Receipts`, `Documents`,
-`Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`.
+`Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`.
 
 Destaques:
 
@@ -178,6 +178,24 @@ Destaques:
   da página de categorias e da revisão da importação de fatura.
 - **Análise de comprovantes por IA** (`Receipts`) — envia imagem para a API da
   Anthropic (Claude) e extrai descrição, valor, data e categoria.
+- **Assistente financeiro** (`Assistant` → `AssistantService`, especificação 009, em construção e
+  desligado por padrão) — `POST /api/assistant/conversations/messages` recebe `{ question }`
+  (validada por `AssistantAskValidator`: obrigatória, até `Assistant:MaxQuestionLength`), cria a
+  conversa e devolve a resposta completa em JSON (`conversationId`, `messageId`, `status` —
+  `Ok`, `Refused`, `Error` ou `Timeout` —, `content` e `displayBlocks`, as tabelas das
+  ferramentas com a fonte). Sem premium ativo (verificado no banco a cada pergunta) → `403`;
+  assistente desligado, sem prompt ativo ou sem chave da Anthropic → `503`
+  (`AssistantUnavailableException`). O loop chama o modelo, executa as ferramentas pedidas em
+  paralelo e devolve os resultados (`is_error` nos erros de argumento) até a resposta só com
+  texto, até `Assistant:MaxIterations` voltas ou `Assistant:TimeoutSeconds` segundos. Falha do
+  provedor, recusa do modelo, resposta cortada (`max_tokens`), limite de voltas e tempo esgotado
+  viram resposta amigável com status `Error` ou `Timeout` e `ErrorCode`. Recusa fora do domínio
+  é reconhecida pelo marcador `[FORA_DO_DOMINIO]`, pedido no contexto de cada pergunta e
+  retirado do texto, e grava `Refused`. A pergunta é gravada em `Processing` antes do loop e
+  recebe o status final; a resposta grava modelo, versão do prompt, tokens (inclusive de
+  cache), custo, latência, voltas, chamadas de ferramenta com resumo e até 5 tabelas. O
+  histórico enviado ao modelo tem só texto das últimas `Assistant:HistoryMessages` mensagens
+  concluídas. Logs só com IDs, contagens, nomes de ferramenta, `ErrorCode` e durações.
 - **Importação de fatura de cartão por IA** (`CreditCardInvoiceImports` →
   `CreditCardInvoiceImportService`) — upload multipart (`creditCardId` + `files`) de
   **um PDF** (até 20 MB) ou de **1 a 10 imagens** JPEG/PNG/WebP (até 10 MB cada, 40 MB no
@@ -473,7 +491,7 @@ leitura de cache; devolve nulo para modelo sem preço). As ferramentas que o mod
 contrato `IAssistantTool` (base `AssistantTool<TArgs>`, que valida os argumentos e devolve erro ao
 modelo em vez de lançar exceção) e são reunidas pelo `ToolRegistry`; ficam em `Tools/`:
 `buscar_transacoes` (`SearchTransactionsTool`), `resumo_por_categoria` (`CategorySummaryTool`) e
-`saldo_contas` (`AccountBalancesTool`). As somas usam `AssistantLedger`, com as mesmas regras de
+`saldo_contas` (`AccountBalancesTool`). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`LlmRequest`/`LlmResponse`, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`: cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
 próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.
@@ -488,7 +506,9 @@ existir), `Repositories/`, `Security/`
 `AI/AnthropicInvoiceDocumentAnalysisService`, `AI/AnthropicServiceCollectionExtensions` —
 `AddAnthropicClient(timeout)`, ponto único de registro do cliente do SDK da Anthropic
 (`IAnthropicClient`) e da configuração tratada `AnthropicSettings`: chave sem placeholder,
-modelo de `Anthropic:Model` com padrão `claude-haiku-5-5` e `IsConfigured`),
+modelo de `Anthropic:Model` com padrão `claude-haiku-5-5` e `IsConfigured`; e
+`AddAnthropicAssistantLlmClient(maxRetries, timeout)`, que registra o `ILlmClient` do assistente,
+`AI/AnthropicLlmClient`, sobre um cliente do SDK próprio com novas tentativas),
 `WorkerControl/` (`WorkerCommandQueueService`), `Observability/` e `Configuration/`
 (`EnvironmentValidator` e `EnvironmentRequirements`: verificação das variáveis de ambiente na
 subida das APIs e do Worker, refletida no `/health`).
@@ -667,6 +687,7 @@ um segredo ou integração novo, inclua-o em `EnvironmentRequirements`.
 | Integração | Componente | Uso |
 |---|---|---|
 | **Anthropic (Claude)** | `AnthropicReceiptAnalysisService` | Análise de comprovantes por imagem → JSON estruturado (descrição, valor, data, categoria). Chamada pelo SDK oficial (`IAnthropicClient` de `AddAnthropicClient`), resposta única, raciocínio desligado e `max_tokens` 1024. Erros viram `InvalidOperationException`: chave ausente, rede ou tempo esgotado → "indisponível"; status de erro da API → "Falha na extração do comprovante. Status: …" (o `ReceiptsController` responde 502 nos dois casos). Registrado na API Operacional |
+| **Anthropic (Claude)** | `AnthropicLlmClient` / `ILlmClient` | Chamadas do assistente financeiro (`AssistantService`): Messages API sem streaming, com ferramentas, `max_tokens` de `Assistant:MaxOutputTokens`, esforço `low`, cache de prompt e raciocínio devolvido sem alteração entre as voltas. Cliente do SDK próprio com `Assistant:MaxRetries` novas tentativas (429, 5xx, rede); o loop cancela a chamada ao fim de `Assistant:TimeoutSeconds`. Falhas viram `LlmException` (`provider_rate_limited`, `provider_unavailable`, `provider_rejected`, `provider_invalid_response`). Registrado na API Operacional |
 | **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming do SDK oficial (`IAnthropicClient.Messages.CreateStreaming`, sem novas tentativas automáticas; o fim da mensagem é conferido pelo evento `message_stop`) → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, tempo esgotado, 408, 429, 5xx/529, erro temporário no meio do streaming, evento ilegível ou streaming encerrado antes do fim) ou definitiva (chave ausente, recusa, `max_tokens`, demais 4xx e erros no meio do streaming, JSON inválido); quem decide repetir é o Worker. Registrado no Worker |
 | **Open Finance (Pluggy via MCP)** | `BankMcpClient` / `IBankMcpClient` | Sincronização de contas e transações bancárias |
 | **EfiBank** | `EfiBankPaymentGateway` / `IPaymentGateway` | Gateway de pagamento para assinaturas |

@@ -2,6 +2,7 @@ using Anthropic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Infrastructure.Configuration;
 
 namespace MoneyManager.Infrastructure.Services.AI;
@@ -64,7 +65,35 @@ public static class AnthropicServiceCollectionExtensions
         return services;
     }
 
-    internal static AnthropicClient CreateClient(HttpClient httpClient, AnthropicSettings settings, TimeSpan timeout)
+    /// <summary>Nome do HttpClient do assistente, separado do usado por comprovante e fatura.</summary>
+    public const string AssistantHttpClientName = "anthropic-assistant";
+
+    /// <summary>
+    /// Registra o <see cref="ILlmClient"/> do assistente sobre um cliente do SDK próprio, com
+    /// <paramref name="maxRetries"/> novas tentativas automáticas em 429/5xx e erros de conexão. Só o
+    /// assistente usa esse cliente: o <see cref="IAnthropicClient"/> de <see cref="AddAnthropicClient"/>
+    /// continua sem novas tentativas. As tentativas param quando o tempo total da pergunta acaba,
+    /// porque o loop do agente cancela a chamada.
+    /// </summary>
+    /// <param name="timeout">Tempo limite de cada tentativa, aplicado ao HttpClient e ao SDK.</param>
+    public static IServiceCollection AddAnthropicAssistantLlmClient(this IServiceCollection services, int maxRetries, TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
+
+        services.AddHttpClient(AssistantHttpClientName, client => client.Timeout = timeout);
+        services.TryAddSingleton(sp => AnthropicSettings.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
+
+        services.TryAddScoped<ILlmClient>(sp =>
+        {
+            var settings = sp.GetRequiredService<AnthropicSettings>();
+            var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient(AssistantHttpClientName);
+            return new AnthropicLlmClient(CreateClient(httpClient, settings, timeout, maxRetries), settings);
+        });
+
+        return services;
+    }
+
+    internal static AnthropicClient CreateClient(HttpClient httpClient, AnthropicSettings settings, TimeSpan timeout, int maxRetries = 0)
         => new()
         {
             HttpClient = httpClient,
@@ -73,8 +102,9 @@ public static class AnthropicServiceCollectionExtensions
             // configurado". O SDK 13.x envia a chave como "Authorization: Bearer" (API 2026-10-21).
             ApiKey = settings.IsConfigured ? settings.ApiKey : null,
             AuthToken = null,
-            // Nenhum serviço repete a chamada; na fatura quem decide repetir é o Worker
-            MaxRetries = 0,
+            // Comprovante e fatura não repetem a chamada (na fatura quem decide repetir é o Worker);
+            // só o cliente do assistente é criado com novas tentativas
+            MaxRetries = maxRetries,
             Timeout = timeout
         };
 }

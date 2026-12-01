@@ -8,4 +8,9 @@ namespace MoneyManager.Domain.Interfaces;
 /// </summary>
 public interface IAssistantMessageRepository : IRepository<AssistantMessage>
 {
+    /// <summary>
+    /// Últimas <paramref name="limit"/> mensagens não excluídas da conversa do usuário, da mais
+    /// antiga para a mais recente.
+    /// </summary>
+    Task<IReadOnlyList<AssistantMessage>> GetRecentByConversationAsync(string userId, string conversationId, int limit);
 }
