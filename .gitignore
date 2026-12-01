@@ -27,9 +27,6 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
-# Pasta contendo arquivos de teste
-*.docs/_teste/
-
 # Visual Studio cache/options directory
 .vs/
 
@@ -125,3 +122,6 @@ appsettings.Local.json
 .gitnexus
 
 .fake
+
+# Arquivos de teste locais (comprovantes, faturas)
+docs/_teste/
