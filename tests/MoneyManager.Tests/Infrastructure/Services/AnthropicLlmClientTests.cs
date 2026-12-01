@@ -9,7 +9,10 @@ using Xunit;
 
 namespace MoneyManager.Tests.Infrastructure.Services;
 
-/// <summary>Cliente do modelo do assistente testado no nível do protocolo HTTP da Anthropic.</summary>
+/// <summary>
+/// Cliente do modelo do assistente testado no nível do protocolo HTTP da Anthropic, com a resposta
+/// em streaming (Server-Sent Events) simulada.
+/// </summary>
 public class AnthropicLlmClientTests
 {
     private const string Model = "claude-haiku-5-5";
@@ -29,29 +32,99 @@ public class AnthropicLlmClientTests
         additionalProperties = false
     });
 
-    private static string MessageBody(object[] content, string stopReason, int input = 10, int output = 5, int cacheWrite = 0, int cacheRead = 0)
-        => JsonSerializer.Serialize(new
-        {
-            id = "msg_1",
-            type = "message",
-            role = "assistant",
-            model = Model,
-            content,
-            stop_reason = stopReason,
-            stop_sequence = (string?)null,
-            usage = new
-            {
-                input_tokens = input,
-                output_tokens = output,
-                cache_creation_input_tokens = cacheWrite,
-                cache_read_input_tokens = cacheRead
-            }
-        });
-
-    private static string TextBody(string text, string stopReason = "end_turn")
-        => MessageBody([new { type = "text", text }], stopReason);
-
     private static readonly string ErrorBody = "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"falha\"}}";
+
+    // --- Montagem da resposta em SSE ---
+
+    private abstract record Part;
+    private sealed record TextPart(params string[] Chunks) : Part;
+    private sealed record ThinkingPart(string Thinking, string Signature) : Part;
+    private sealed record ToolPart(string Id, string Name, object? Input) : Part;
+
+    private static string Event(string type, object data)
+        => $"event: {type}\ndata: {JsonSerializer.Serialize(data)}\n\n";
+
+    /// <summary>
+    /// Resposta em streaming como a API envia: message_start, blocos (start, deltas, stop),
+    /// message_delta com motivo de parada e tokens de saída e message_stop.
+    /// </summary>
+    private static string Sse(
+        Part[] parts,
+        string stopReason = "end_turn",
+        int input = 10,
+        int output = 5,
+        int cacheWrite = 0,
+        int cacheRead = 0,
+        bool complete = true)
+    {
+        var sse = new StringBuilder();
+        sse.Append(Event("message_start", new
+        {
+            type = "message_start",
+            message = new
+            {
+                id = "msg_1",
+                type = "message",
+                role = "assistant",
+                model = Model,
+                content = Array.Empty<object>(),
+                stop_reason = (string?)null,
+                stop_sequence = (string?)null,
+                usage = new
+                {
+                    input_tokens = input,
+                    output_tokens = 1,
+                    cache_creation_input_tokens = cacheWrite,
+                    cache_read_input_tokens = cacheRead
+                }
+            }
+        }));
+
+        for (var index = 0; index < parts.Length; index++)
+        {
+            switch (parts[index])
+            {
+                case TextPart text:
+                    sse.Append(Event("content_block_start", new { type = "content_block_start", index, content_block = new { type = "text", text = "" } }));
+                    foreach (var chunk in text.Chunks)
+                        sse.Append(Event("content_block_delta", new { type = "content_block_delta", index, delta = new { type = "text_delta", text = chunk } }));
+                    break;
+                case ThinkingPart thinking:
+                    sse.Append(Event("content_block_start", new { type = "content_block_start", index, content_block = new { type = "thinking", thinking = "", signature = "" } }));
+                    sse.Append(Event("content_block_delta", new { type = "content_block_delta", index, delta = new { type = "thinking_delta", thinking = thinking.Thinking } }));
+                    sse.Append(Event("content_block_delta", new { type = "content_block_delta", index, delta = new { type = "signature_delta", signature = thinking.Signature } }));
+                    break;
+                case ToolPart tool:
+                    sse.Append(Event("content_block_start", new { type = "content_block_start", index, content_block = new { type = "tool_use", id = tool.Id, name = tool.Name, input = new { } } }));
+                    if (tool.Input is not null)
+                    {
+                        // O JSON dos argumentos chega em partes
+                        var json = JsonSerializer.Serialize(tool.Input);
+                        var middle = json.Length / 2;
+                        sse.Append(Event("content_block_delta", new { type = "content_block_delta", index, delta = new { type = "input_json_delta", partial_json = json[..middle] } }));
+                        sse.Append(Event("content_block_delta", new { type = "content_block_delta", index, delta = new { type = "input_json_delta", partial_json = json[middle..] } }));
+                    }
+                    break;
+            }
+
+            sse.Append(Event("content_block_stop", new { type = "content_block_stop", index }));
+        }
+
+        if (!complete)
+            return sse.ToString();
+
+        sse.Append(Event("message_delta", new
+        {
+            type = "message_delta",
+            delta = new { stop_reason = stopReason, stop_sequence = (string?)null },
+            usage = new { output_tokens = output }
+        }));
+        sse.Append(Event("message_stop", new { type = "message_stop" }));
+        return sse.ToString();
+    }
+
+    private static string TextSse(string text, string stopReason = "end_turn")
+        => Sse([new TextPart(text)], stopReason);
 
     private static AnthropicLlmClient CreateClient(ScriptedHandler handler, int maxRetries = 0, string? apiKey = "test-key")
     {
@@ -71,24 +144,42 @@ public class AnthropicLlmClientTests
         messages.Length == 0 ? [LlmMessage.UserText("Quanto gastei?")] : messages,
         1024);
 
+    /// <summary>Chama o cliente guardando os trechos de texto recebidos.</summary>
+    private static async Task<(LlmResponse Response, List<string> Chunks)> StreamAsync(
+        ILlmClient client,
+        LlmRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var chunks = new List<string>();
+        var response = await client.StreamAsync(
+            request ?? Request(),
+            (chunk, _) =>
+            {
+                chunks.Add(chunk);
+                return Task.CompletedTask;
+            },
+            cancellationToken);
+        return (response, chunks);
+    }
+
     // --- Requisição ---
 
     [Fact]
-    public async Task CompleteAsync_ShouldSendToolsSystemCacheAndLowEffort()
+    public async Task StreamAsync_ShouldSendStreamToolsSystemCacheAndLowEffort()
     {
         // Arrange
-        var handler = new ScriptedHandler((HttpStatusCode.OK, TextBody("ok")));
+        var handler = new ScriptedHandler((HttpStatusCode.OK, TextSse("ok")));
         var client = CreateClient(handler);
 
         // Act
-        await client.CompleteAsync(Request(), CancellationToken.None);
+        await StreamAsync(client);
 
         // Assert
         using var document = JsonDocument.Parse(handler.Bodies.Single());
         var root = document.RootElement;
         Assert.Equal(Model, root.GetProperty("model").GetString());
         Assert.Equal(1024, root.GetProperty("max_tokens").GetInt32());
-        Assert.False(root.TryGetProperty("stream", out var stream) && stream.GetBoolean());
+        Assert.True(root.GetProperty("stream").GetBoolean());
         Assert.False(root.TryGetProperty("thinking", out _));
         Assert.Equal("low", root.GetProperty("output_config").GetProperty("effort").GetString());
         Assert.Equal("ephemeral", root.GetProperty("cache_control").GetProperty("type").GetString());
@@ -112,15 +203,15 @@ public class AnthropicLlmClientTests
     }
 
     [Fact]
-    public async Task CompleteAsync_ShouldSendToolUseThinkingAndToolResultsBack()
+    public async Task StreamAsync_ShouldSendToolUseThinkingAndToolResultsBack()
     {
         // Arrange
-        var handler = new ScriptedHandler((HttpStatusCode.OK, TextBody("ok")));
+        var handler = new ScriptedHandler((HttpStatusCode.OK, TextSse("ok")));
         var client = CreateClient(handler);
         var input = JsonSerializer.SerializeToElement(new { dataInicio = "2026-10-01" });
 
         // Act
-        await client.CompleteAsync(Request(
+        await StreamAsync(client, Request(
             LlmMessage.UserText("Quanto gastei?"),
             new LlmMessage(LlmRole.Assistant,
             [
@@ -132,7 +223,7 @@ public class AnthropicLlmClientTests
             new LlmMessage(LlmRole.User,
             [
                 new LlmToolResultBlock("toolu_1", "{\"erro\":\"dataFim ausente\"}", true)
-            ])), CancellationToken.None);
+            ])));
 
         // Assert
         using var document = JsonDocument.Parse(handler.Bodies.Single());
@@ -158,28 +249,53 @@ public class AnthropicLlmClientTests
     // --- Resposta ---
 
     [Fact]
-    public async Task CompleteAsync_WithToolUse_ShouldMapBlocksStopReasonAndUsageWithCache()
+    public async Task StreamAsync_ShouldDeliverTextChunksInOrderAndReturnFullText()
     {
         // Arrange
-        var body = MessageBody(
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, Sse([new TextPart("Você ", "gastou ", "R$ 10,00.")]))));
+
+        // Act
+        var (response, chunks) = await StreamAsync(client);
+
+        // Assert
+        Assert.Equal(["Você ", "gastou ", "R$ 10,00."], chunks);
+        Assert.Equal("Você gastou R$ 10,00.", Assert.IsType<LlmTextBlock>(Assert.Single(response.Content)).Text);
+        Assert.Equal(LlmStopReason.EndTurn, response.StopReason);
+    }
+
+    [Fact]
+    public async Task StreamAsync_WithToolUse_ShouldAccumulateBlocksStopReasonAndUsageWithCache()
+    {
+        // Arrange
+        var body = Sse(
         [
-            new { type = "thinking", thinking = "", signature = "sig" },
-            new { type = "text", text = "Consultando." },
-            new { type = "tool_use", id = "toolu_9", name = "buscar_transacoes", input = new { dataInicio = "2026-10-01", limite = 5 } }
+            new ThinkingPart("Preciso buscar.", "sig-123"),
+            new TextPart("Consultando."),
+            new ToolPart("toolu_9", "buscar_transacoes", new { dataInicio = "2026-10-01", limite = 5 }),
+            new ToolPart("toolu_10", "saldo_contas", null)
         ], "tool_use", input: 100, output: 40, cacheWrite: 2000, cacheRead: 3000);
         var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, body)));
 
         // Act
-        var response = await client.CompleteAsync(Request(), CancellationToken.None);
+        var (response, chunks) = await StreamAsync(client);
 
         // Assert
         Assert.Equal(LlmStopReason.ToolUse, response.StopReason);
         Assert.Equal("tool_use", response.RawStopReason);
-        Assert.IsType<LlmThinkingBlock>(response.Content[0]);
+        var thinking = Assert.IsType<LlmThinkingBlock>(response.Content[0]);
+        Assert.Equal("Preciso buscar.", thinking.Thinking);
+        Assert.Equal("sig-123", thinking.Signature);
+        Assert.Equal("Consultando.", Assert.IsType<LlmTextBlock>(response.Content[1]).Text);
         var toolUse = Assert.IsType<LlmToolUseBlock>(response.Content[2]);
         Assert.Equal("toolu_9", toolUse.Id);
+        Assert.Equal("buscar_transacoes", toolUse.Name);
         Assert.Equal(5, toolUse.Input.GetProperty("limite").GetInt32());
+        var noArguments = Assert.IsType<LlmToolUseBlock>(response.Content[3]);
+        Assert.Equal(JsonValueKind.Object, noArguments.Input.ValueKind);
+        Assert.Empty(noArguments.Input.EnumerateObject());
         Assert.Equal(new AssistantTokenUsage(100, 40, 2000, 3000), response.Usage);
+        // Só texto vai ao cliente: raciocínio e argumentos de ferramenta não
+        Assert.Equal(["Consultando."], chunks);
     }
 
     [Theory]
@@ -187,13 +303,13 @@ public class AnthropicLlmClientTests
     [InlineData("max_tokens", LlmStopReason.MaxTokens)]
     [InlineData("refusal", LlmStopReason.Refusal)]
     [InlineData("pause_turn", LlmStopReason.Other)]
-    public async Task CompleteAsync_ShouldMapStopReasons(string raw, LlmStopReason expected)
+    public async Task StreamAsync_ShouldMapStopReasons(string raw, LlmStopReason expected)
     {
         // Arrange
-        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, TextBody("x", raw))));
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, TextSse("x", raw))));
 
         // Act
-        var response = await client.CompleteAsync(Request(), CancellationToken.None);
+        var (response, _) = await StreamAsync(client);
 
         // Assert
         Assert.Equal(expected, response.StopReason);
@@ -207,13 +323,13 @@ public class AnthropicLlmClientTests
     [InlineData((HttpStatusCode)529, LlmErrorCodes.Unavailable)]
     [InlineData(HttpStatusCode.BadRequest, LlmErrorCodes.Rejected)]
     [InlineData(HttpStatusCode.Unauthorized, LlmErrorCodes.Rejected)]
-    public async Task CompleteAsync_WhenProviderFails_ShouldThrowLlmExceptionWithCode(HttpStatusCode status, string expectedCode)
+    public async Task StreamAsync_WhenProviderFails_ShouldThrowLlmExceptionWithCode(HttpStatusCode status, string expectedCode)
     {
         // Arrange
         var client = CreateClient(new ScriptedHandler((status, ErrorBody)));
 
         // Act
-        var exception = await Assert.ThrowsAsync<LlmException>(() => client.CompleteAsync(Request(), CancellationToken.None));
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
 
         // Assert
         Assert.Equal(expectedCode, exception.ErrorCode);
@@ -221,41 +337,98 @@ public class AnthropicLlmClientTests
     }
 
     [Fact]
-    public async Task CompleteAsync_WhenNetworkFails_ShouldThrowUnavailable()
+    public async Task StreamAsync_WhenNetworkFails_ShouldThrowUnavailable()
     {
         // Arrange
         var client = CreateClient(new ScriptedHandler(new HttpRequestException("conexão recusada")));
 
         // Act
-        var exception = await Assert.ThrowsAsync<LlmException>(() => client.CompleteAsync(Request(), CancellationToken.None));
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
+
+        // Assert
+        Assert.Equal(LlmErrorCodes.Unavailable, exception.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("overloaded_error", LlmErrorCodes.Unavailable)]
+    [InlineData("rate_limit_error", LlmErrorCodes.RateLimited)]
+    [InlineData("invalid_request_error", LlmErrorCodes.Rejected)]
+    public async Task StreamAsync_WhenErrorEventArrivesMidStream_ShouldNotRetryNorRepeatText(string errorType, string expectedCode)
+    {
+        // Arrange: o texto começou a chegar e o provedor envia um evento de erro
+        var body = Sse([new TextPart("Você gastou")], complete: false)
+                   + Event("error", new { type = "error", error = new { type = errorType, message = "sobrecarga" } });
+        var handler = new ScriptedHandler((HttpStatusCode.OK, body), (HttpStatusCode.OK, TextSse("não deveria repetir")));
+        var client = CreateClient(handler, maxRetries: 2);
+        var chunks = new List<string>();
+
+        // Act
+        var exception = await Assert.ThrowsAsync<LlmException>(() => client.StreamAsync(Request(), (chunk, _) =>
+        {
+            chunks.Add(chunk);
+            return Task.CompletedTask;
+        }, CancellationToken.None));
+
+        // Assert: depois do primeiro evento não há nova tentativa, então nada se repete
+        Assert.Equal(expectedCode, exception.ErrorCode);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(["Você gastou"], chunks);
+    }
+
+    [Fact]
+    public async Task StreamAsync_WhenStreamEndsWithoutMessageStop_ShouldThrowUnavailable()
+    {
+        // Arrange
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, Sse([new TextPart("Você gas")], complete: false))));
+
+        // Act
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
 
         // Assert
         Assert.Equal(LlmErrorCodes.Unavailable, exception.ErrorCode);
     }
 
     [Fact]
-    public async Task CompleteAsync_WhenResponseIsInvalid_ShouldThrowInvalidResponse()
+    public async Task StreamAsync_WhenEventIsUnreadable_ShouldThrowInvalidResponse()
     {
         // Arrange
-        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, "{\"isto\":\"não é uma mensagem\"}")));
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, "event: message_start\ndata: {isto não é json\n\n")));
 
         // Act
-        var exception = await Assert.ThrowsAsync<LlmException>(() => client.CompleteAsync(Request(), CancellationToken.None));
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
 
         // Assert
         Assert.Equal(LlmErrorCodes.InvalidResponse, exception.ErrorCode);
     }
 
     [Fact]
-    public async Task CompleteAsync_WhenCancelled_ShouldPropagateCancellation()
+    public async Task StreamAsync_WhenToolArgumentsAreMalformed_ShouldThrowInvalidResponse()
+    {
+        // Arrange: o JSON dos argumentos montado pelos deltas não fecha
+        var body = Sse([new ToolPart("toolu_1", "buscar_transacoes", null)], "tool_use")
+            .Replace(
+                Event("content_block_stop", new { type = "content_block_stop", index = 0 }),
+                Event("content_block_delta", new { type = "content_block_delta", index = 0, delta = new { type = "input_json_delta", partial_json = "{\"dataInicio\":" } })
+                + Event("content_block_stop", new { type = "content_block_stop", index = 0 }));
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, body)));
+
+        // Act
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
+
+        // Assert
+        Assert.Equal(LlmErrorCodes.InvalidResponse, exception.ErrorCode);
+    }
+
+    [Fact]
+    public async Task StreamAsync_WhenCancelled_ShouldPropagateCancellation()
     {
         // Arrange
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
-        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, TextBody("ok"))));
+        var client = CreateClient(new ScriptedHandler((HttpStatusCode.OK, TextSse("ok"))));
 
         // Act & Assert
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.CompleteAsync(Request(), cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => StreamAsync(client, cancellationToken: cancellation.Token));
     }
 
     [Theory]
@@ -292,19 +465,20 @@ public class AnthropicLlmClientTests
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.TooManyRequests)]
-    public async Task AssistantClient_WhenProviderRecovers_ShouldRetryAndSucceed(HttpStatusCode status)
+    public async Task AssistantClient_WhenProviderRecoversBeforeStreaming_ShouldRetryAndDeliverTextOnce(HttpStatusCode status)
     {
         // Arrange
-        var assistantHandler = new ScriptedHandler((status, ErrorBody), (HttpStatusCode.OK, TextBody("ok")));
+        var assistantHandler = new ScriptedHandler((status, ErrorBody), (HttpStatusCode.OK, TextSse("ok")));
         using var provider = BuildProvider(assistantHandler, new ScriptedHandler(), maxRetries: 2);
         using var scope = provider.CreateScope();
         var client = scope.ServiceProvider.GetRequiredService<ILlmClient>();
 
         // Act
-        var response = await client.CompleteAsync(Request(), CancellationToken.None);
+        var (response, chunks) = await StreamAsync(client);
 
         // Assert
         Assert.Equal(2, assistantHandler.CallCount);
+        Assert.Equal(["ok"], chunks);
         Assert.Equal("ok", Assert.IsType<LlmTextBlock>(response.Content.Single()).Text);
     }
 
@@ -318,7 +492,7 @@ public class AnthropicLlmClientTests
         var client = scope.ServiceProvider.GetRequiredService<ILlmClient>();
 
         // Act
-        var exception = await Assert.ThrowsAsync<LlmException>(() => client.CompleteAsync(Request(), CancellationToken.None));
+        var exception = await Assert.ThrowsAsync<LlmException>(() => StreamAsync(client));
 
         // Assert: 1 tentativa + 2 novas
         Assert.Equal(3, assistantHandler.CallCount);
@@ -383,9 +557,10 @@ public class AnthropicLlmClientTests
             if (_responses.Count > 0)
                 _last = _responses.Dequeue();
 
+            var mediaType = _last.Body.StartsWith("event:", StringComparison.Ordinal) ? "text/event-stream" : "application/json";
             var response = new HttpResponseMessage(_last.Status)
             {
-                Content = new StringContent(_last.Body, Encoding.UTF8, "application/json")
+                Content = new StringContent(_last.Body, Encoding.UTF8, mediaType)
             };
             // Espera curta entre tentativas, para o teste não depender do recuo padrão do SDK
             response.Headers.TryAddWithoutValidation("retry-after-ms", "10");

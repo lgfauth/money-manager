@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoneyManager.Application.DTOs.Request;
+using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Domain.Entities;
@@ -28,6 +29,7 @@ public class AssistantServiceTests
     private readonly IAssistantAccessService _access = Substitute.For<IAssistantAccessService>();
     private readonly IToolRegistry _tools = Substitute.For<IToolRegistry>();
     private readonly FakeLlmClient _llm = new();
+    private readonly RecordingWriter _writer = new();
     private readonly List<AssistantMessage> _addedMessages = [];
     private readonly List<AssistantConversation> _addedConversations = [];
 
@@ -72,6 +74,8 @@ public class AssistantServiceTests
             return call.Arg<AssistantConversation>();
         });
         _tools.GetDefinitions().Returns([SearchDefinition]);
+        _tools.GetStatusLabel(Arg.Any<string>(), Arg.Any<JsonElement>()).Returns(call => $"Executando {call.Arg<string>()}...");
+        _access.GetRemainingQuotaAsync(UserId, Arg.Any<AssistantSettings>()).Returns(3);
     }
 
     private AssistantService CreateService() => new(
@@ -85,11 +89,14 @@ public class AssistantServiceTests
         AssistantToolScenario.Time,
         NullLogger<AssistantService>.Instance);
 
-    private Task<MoneyManager.Application.DTOs.Response.AssistantAnswerResponseDto> AskAsync(
+    private async Task<AskResult> AskAsync(
         string question = "Quanto gastei em outubro?",
         string? conversationId = null,
         CancellationToken cancellationToken = default)
-        => CreateService().AskAsync(UserId, conversationId, new AssistantAskRequestDto { Question = question }, cancellationToken);
+    {
+        await CreateService().AskAsync(UserId, conversationId, new AssistantAskRequestDto { Question = question }, _writer, cancellationToken);
+        return new AskResult(_writer.Events);
+    }
 
     private AssistantMessage UserMessage => _addedMessages.Single(m => m.Role == AssistantMessageRole.User);
     private AssistantMessage Answer => _addedMessages.Single(m => m.Role == AssistantMessageRole.Assistant);
@@ -453,6 +460,7 @@ public class AssistantServiceTests
         // Act & Assert
         await Assert.ThrowsAsync<PremiumRequiredException>(() => AskAsync());
         Assert.Empty(_addedMessages);
+        Assert.False(_writer.Opened);
         Assert.Empty(_llm.Requests);
         await _access.DidNotReceiveWithAnyArgs().EnsureCanAskAsync(default!, default!);
     }
@@ -467,6 +475,7 @@ public class AssistantServiceTests
         await Assert.ThrowsAsync<AssistantUnavailableException>(() => AskAsync());
         Assert.Empty(_addedMessages);
         Assert.Empty(_llm.Requests);
+        Assert.False(_writer.Opened);
         // Desligado vem antes da cota: quem esbarra no 503 não gasta consulta de cota
         await _access.DidNotReceiveWithAnyArgs().EnsureCanAskAsync(default!, default!);
     }
@@ -533,6 +542,7 @@ public class AssistantServiceTests
         // Assert
         Assert.Same(refusal, thrown);
         Assert.Empty(_addedMessages);
+        Assert.False(_writer.Opened);
         Assert.Empty(_llm.Requests);
         await _conversations.DidNotReceiveWithAnyArgs().AddAsync(default!);
     }
@@ -546,6 +556,7 @@ public class AssistantServiceTests
 
         // Act & Assert
         await Assert.ThrowsAsync<AssistantQuestionInProgressException>(() => AskAsync());
+        Assert.False(_writer.Opened);
         Assert.Empty(_llm.Requests);
         await _conversations.DidNotReceiveWithAnyArgs().AddAsync(default!);
         await _messages.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
@@ -561,6 +572,7 @@ public class AssistantServiceTests
 
         // Act & Assert
         await Assert.ThrowsAsync<KeyNotFoundException>(() => AskAsync(conversationId: conversationId));
+        Assert.False(_writer.Opened);
         Assert.Empty(_addedMessages);
     }
 
@@ -583,24 +595,317 @@ public class AssistantServiceTests
         Assert.Equal(AssistantMessageStatus.Ok, UserMessage.Status);
     }
 
-    /// <summary>Modelo simulado: devolve as respostas na ordem e guarda cópia de cada requisição.</summary>
+    // --- Streaming ---
+
+    [Fact]
+    public async Task AskAsync_ShouldOpenStreamAfterPersistingQuestionAndEndWithDone()
+    {
+        // Arrange
+        var questionsAtOpen = -1;
+        _llm.Enqueue(ToolUse(("toolu_1", "buscar_transacoes", new { dataInicio = "2026-10-01" })));
+        _llm.Enqueue(Text("Você gastou R$ 10,00.", usage: new AssistantTokenUsage(150, 30, 0, 1000)));
+        _tools.ExecuteAsync("buscar_transacoes", Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                questionsAtOpen = _addedMessages.Count;
+                return Task.FromResult(ToolSuccess());
+            });
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert: tool_start, tool_end, text_delta e done por último
+        Assert.Equal(0, _writer.EventsBeforeOpen);
+        Assert.Equal(1, questionsAtOpen);
+        Assert.Collection(result.Events,
+            e =>
+            {
+                var start = Assert.IsType<AssistantToolStartEvent>(e);
+                Assert.Equal("toolu_1", start.ToolUseId);
+                Assert.Equal("Executando buscar_transacoes...", start.Label);
+            },
+            e =>
+            {
+                var end = Assert.IsType<AssistantToolEndEvent>(e);
+                Assert.Equal("toolu_1", end.ToolUseId);
+                Assert.True(end.IsSuccess);
+                Assert.Equal(3, end.Display!.Source!.ItemCount);
+            },
+            e => Assert.Equal("Você gastou R$ 10,00.", Assert.IsType<AssistantTextDeltaEvent>(e).Text),
+            e =>
+            {
+                var done = Assert.IsType<AssistantDoneEvent>(e);
+                Assert.Equal(Answer.Id, done.MessageId);
+                Assert.Equal(Answer.ConversationId, done.ConversationId);
+                Assert.Equal("Ok", done.Status);
+                Assert.Equal(3, done.RemainingQuota);
+                Assert.Equal(Answer.CostUsd, done.CostUsd);
+            });
+    }
+
+    [Fact]
+    public async Task AskAsync_WithParallelTools_ShouldPairEveryStartWithItsEnd()
+    {
+        // Arrange
+        _llm.Enqueue(ToolUse(("toolu_a", "buscar_transacoes", new { }), ("toolu_b", "saldo_contas", new { })));
+        _llm.Enqueue(Text("Pronto."));
+        _tools.ExecuteAsync(Arg.Any<string>(), Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(ToolSuccess());
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        var toolEvents = result.Events
+            .Select(e => e switch
+            {
+                AssistantToolStartEvent start => $"start:{start.ToolUseId}",
+                AssistantToolEndEvent end => $"end:{end.ToolUseId}",
+                _ => null
+            })
+            .OfType<string>()
+            .ToList();
+        Assert.Equal(["start:toolu_a", "start:toolu_b", "end:toolu_a", "end:toolu_b"], toolEvents);
+        Assert.IsType<AssistantDoneEvent>(result.Events[^1]);
+    }
+
+    [Fact]
+    public async Task AskAsync_ShouldStoreExactlyTheConcatenationOfTextDeltas()
+    {
+        // Arrange: espaços nas pontas e trechos só com espaço
+        _llm.EnqueueChunks(LlmStopReason.EndTurn, "  ", "Você ", "gastou", " ", "R$ 10,00.", "  \n");
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        Assert.Equal("Você gastou R$ 10,00.", result.Text);
+        Assert.Equal(result.Text, Answer.Content);
+        Assert.DoesNotContain(result.Events.OfType<AssistantTextDeltaEvent>(), e => e.Text.Length == 0);
+    }
+
+    [Fact]
+    public async Task AskAsync_WithRefusalMarkerSplitAcrossChunks_ShouldNeverSendTheMarker()
+    {
+        // Arrange
+        _llm.EnqueueChunks(LlmStopReason.EndTurn, "[FORA_", "DO_DOMI", "NIO] Só respondo", " sobre suas finanças.");
+
+        // Act
+        var result = await AskAsync("Qual a capital da França?");
+
+        // Assert
+        Assert.Equal("Refused", result.Done!.Status);
+        Assert.Equal("Só respondo sobre suas finanças.", result.Text);
+        Assert.Equal(result.Text, Answer.Content);
+        Assert.DoesNotContain(result.Events.OfType<AssistantTextDeltaEvent>(), e => e.Text.Contains('['));
+        Assert.Equal(AssistantMessageStatus.Refused, Answer.Status);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenStartLooksLikeMarkerButIsNot_ShouldSendItAsText()
+    {
+        // Arrange
+        _llm.EnqueueChunks(LlmStopReason.EndTurn, "[FO", "O] é o código da sua categoria.");
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        Assert.Equal("Ok", result.Status);
+        Assert.Equal("[FOO] é o código da sua categoria.", result.Text);
+        Assert.Equal(result.Text, Answer.Content);
+    }
+
+    [Fact]
+    public async Task AskAsync_WithTextBeforeToolUse_ShouldSeparateTurnsAndStoreTheSameText()
+    {
+        // Arrange
+        _llm.EnqueueStream(async (_, onText, cancellationToken) =>
+        {
+            await onText("Vou consultar suas transações. ", cancellationToken);
+            return ToolUse(("toolu_1", "buscar_transacoes", new { }));
+        });
+        _llm.EnqueueChunks(LlmStopReason.EndTurn, "Você gastou ", "R$ 10,00.");
+        _tools.ExecuteAsync(Arg.Any<string>(), Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(ToolSuccess());
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        Assert.Equal("Vou consultar suas transações.\n\nVocê gastou R$ 10,00.", result.Text);
+        Assert.Equal(result.Text, Answer.Content);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenProviderFailsAfterText_ShouldEndWithErrorEventAndFriendlyMessage()
+    {
+        // Arrange: o streaming cai depois do primeiro trecho
+        _llm.EnqueueStream(async (_, onText, cancellationToken) =>
+        {
+            await onText("Você gastou", cancellationToken);
+            throw new LlmException(LlmErrorCodes.Unavailable, "conexão interrompida");
+        });
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        Assert.IsType<AssistantTextDeltaEvent>(result.Events[0]);
+        var error = Assert.IsType<AssistantErrorEvent>(result.Events[^1]);
+        Assert.Null(result.Done);
+        Assert.Equal("Error", error.Status);
+        Assert.Equal(LlmErrorCodes.Unavailable, error.ErrorCode);
+        Assert.Equal(AssistantService.ErrorMessage, error.Message);
+        Assert.Equal(Answer.Id, error.MessageId);
+        Assert.Equal(AssistantService.ErrorMessage, Answer.Content);
+        Assert.Equal(AssistantMessageStatus.Error, UserMessage.Status);
+        await _access.DidNotReceiveWithAnyArgs().GetRemainingQuotaAsync(default!, default!);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenClientCancels_ShouldNotSendFinalEvent()
+    {
+        // Arrange
+        using var cancellation = new CancellationTokenSource();
+        _llm.EnqueueStream(async (_, onText, cancellationToken) =>
+        {
+            await onText("Começo", cancellationToken);
+            await cancellation.CancelAsync();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Text("nunca");
+        });
+
+        // Act & Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AskAsync(cancellationToken: cancellation.Token));
+        Assert.DoesNotContain(_writer.Events, e => e is AssistantDoneEvent or AssistantErrorEvent);
+        Assert.Equal(AssistantMessageStatus.Error, UserMessage.Status);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenWritingToDisconnectedClientFails_ShouldReleaseQuestion()
+    {
+        // Arrange: o cliente saiu; escrever falha com erro de E/S e o pedido é cancelado
+        using var cancellation = new CancellationTokenSource();
+        _writer.OnWrite = async _ =>
+        {
+            await cancellation.CancelAsync();
+            throw new IOException("conexão fechada");
+        };
+        _llm.Enqueue(Text("Olá"));
+
+        // Act & Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AskAsync(cancellationToken: cancellation.Token));
+        Assert.Equal(AssistantMessageStatus.Error, UserMessage.Status);
+        Assert.Equal(AssistantService.ErrorCodes.ClientCancelled, Answer.ErrorCode);
+    }
+
+    [Fact]
+    public async Task AskAsync_WithMoreThanMaxDisplayBlocks_ShouldSendOnlyStoredTables()
+    {
+        // Arrange: seis ferramentas com tabela na mesma volta; só cinco são gravadas
+        _llm.Enqueue(ToolUse(Enumerable.Range(1, 6).Select(i => ($"toolu_{i}", "buscar_transacoes", (object)new { })).ToArray()));
+        _llm.Enqueue(Text("Pronto."));
+        _tools.ExecuteAsync(Arg.Any<string>(), Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ToolSuccess());
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        var ends = result.Events.OfType<AssistantToolEndEvent>().ToList();
+        Assert.Equal(6, ends.Count);
+        Assert.Equal(AssistantService.MaxDisplayBlocks, ends.Count(e => e.Display is not null));
+        Assert.Equal(AssistantService.MaxDisplayBlocks, Answer.DisplayBlocks.Count);
+    }
+
+    /// <summary>
+    /// Modelo simulado: devolve as respostas na ordem, envia o texto de cada uma como trecho de
+    /// streaming e guarda cópia de cada requisição.
+    /// </summary>
     private sealed class FakeLlmClient : ILlmClient
     {
-        private readonly Queue<Func<LlmRequest, CancellationToken, Task<LlmResponse>>> _responses = new();
+        private readonly Queue<Func<LlmRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<LlmResponse>>> _responses = new();
 
         public bool IsConfigured { get; set; } = true;
 
         public List<LlmRequest> Requests { get; } = [];
 
-        public void Enqueue(LlmResponse response) => _responses.Enqueue((_, _) => Task.FromResult(response));
+        public void Enqueue(LlmResponse response) => Enqueue((_, _) => Task.FromResult(response));
 
-        public void Enqueue(Func<LlmRequest, CancellationToken, Task<LlmResponse>> response) => _responses.Enqueue(response);
+        /// <summary>Resposta calculada na hora; o texto dela é enviado depois, num trecho por bloco.</summary>
+        public void Enqueue(Func<LlmRequest, CancellationToken, Task<LlmResponse>> response)
+            => _responses.Enqueue(async (request, onText, cancellationToken) =>
+            {
+                var result = await response(request, cancellationToken);
+                foreach (var block in result.Content.OfType<LlmTextBlock>())
+                    await onText(block.Text, cancellationToken);
+                return result;
+            });
 
-        public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken cancellationToken)
+        /// <summary>Resposta que controla o streaming (trechos, falha no meio).</summary>
+        public void EnqueueStream(Func<LlmRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<LlmResponse>> response)
+            => _responses.Enqueue(response);
+
+        /// <summary>Envia os trechos na ordem e termina com o texto completo e o motivo de parada.</summary>
+        public void EnqueueChunks(LlmStopReason stop, params string[] chunks)
+            => EnqueueStream(async (_, onText, cancellationToken) =>
+            {
+                foreach (var chunk in chunks)
+                    await onText(chunk, cancellationToken);
+                return Text(string.Concat(chunks), stop);
+            });
+
+        public Task<LlmResponse> StreamAsync(
+            LlmRequest request,
+            Func<string, CancellationToken, Task> onTextDelta,
+            CancellationToken cancellationToken)
         {
             // O loop reaproveita a lista de mensagens; a cópia preserva o que foi enviado em cada volta
             Requests.Add(request with { Messages = request.Messages.ToList() });
-            return _responses.Dequeue()(request, cancellationToken);
+            return _responses.Dequeue()(request, onTextDelta, cancellationToken);
         }
+    }
+
+    /// <summary>Escritor de eventos em memória; registra quando o stream foi aberto.</summary>
+    private sealed class RecordingWriter : IAssistantEventWriter
+    {
+        public List<AssistantStreamEvent> Events { get; } = [];
+
+        public bool Opened { get; private set; }
+
+        public int EventsBeforeOpen { get; private set; } = -1;
+
+        public Func<AssistantStreamEvent, Task>? OnWrite { get; set; }
+
+        public Task OpenAsync(CancellationToken cancellationToken)
+        {
+            Opened = true;
+            EventsBeforeOpen = Events.Count;
+            return Task.CompletedTask;
+        }
+
+        public async Task WriteAsync(AssistantStreamEvent streamEvent, CancellationToken cancellationToken)
+        {
+            Assert.True(Opened, "evento enviado antes de abrir o stream");
+            Events.Add(streamEvent);
+            if (OnWrite is not null)
+                await OnWrite(streamEvent);
+        }
+    }
+
+    /// <summary>Visão da resposta montada a partir dos eventos, como o cliente a veria.</summary>
+    private sealed class AskResult(IReadOnlyList<AssistantStreamEvent> events)
+    {
+        public IReadOnlyList<AssistantStreamEvent> Events { get; } = events.ToList();
+        public AssistantDoneEvent? Done => Events.OfType<AssistantDoneEvent>().SingleOrDefault();
+        public AssistantErrorEvent? Error => Events.OfType<AssistantErrorEvent>().SingleOrDefault();
+        public string Text => string.Concat(Events.OfType<AssistantTextDeltaEvent>().Select(e => e.Text));
+        public string Status => Done?.Status ?? Error!.Status;
+        public string Content => Done is not null ? Text : Error!.Message;
+        public string ConversationId => Done?.ConversationId ?? Error!.ConversationId!;
+        public string MessageId => Done?.MessageId ?? Error!.MessageId!;
+        public List<AssistantDisplayBlockDto> DisplayBlocks
+            => Events.OfType<AssistantToolEndEvent>().Where(e => e.Display is not null).Select(e => e.Display!).ToList();
     }
 }

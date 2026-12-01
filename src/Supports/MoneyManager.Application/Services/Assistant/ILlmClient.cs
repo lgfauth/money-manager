@@ -12,10 +12,17 @@ public interface ILlmClient
     bool IsConfigured { get; }
 
     /// <summary>
-    /// Faz uma chamada ao modelo. Novas tentativas em 429/5xx ficam a cargo da implementação.
-    /// Falha final do provedor vira <see cref="LlmException"/>; cancelamento é propagado.
+    /// Faz uma chamada ao modelo em streaming. Cada trecho de texto da resposta é entregue a
+    /// <paramref name="onTextDelta"/> assim que chega; a resposta completa (texto, ferramentas
+    /// pedidas, raciocínio, motivo de parada e tokens) é devolvida no fim. Novas tentativas em
+    /// 429/5xx ficam a cargo da implementação e só acontecem antes de a resposta começar, ou seja,
+    /// antes do primeiro trecho: nenhum trecho é entregue duas vezes. Falha final do provedor, inclusive
+    /// no meio do streaming, vira <see cref="LlmException"/>; cancelamento é propagado.
     /// </summary>
-    Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken cancellationToken);
+    Task<LlmResponse> StreamAsync(
+        LlmRequest request,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Uma chamada ao modelo.</summary>

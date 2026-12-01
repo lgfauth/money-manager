@@ -193,7 +193,8 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 
 ### Assistente financeiro (IA, em construção)
 
-- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; devolve a resposta completa com as tabelas das ferramentas. Só premium (`403`); desligado por padrão ou teto de custo do mês atingido (`503`); sem consentimento (`428`); cota do dia esgotada ou mais de 5 perguntas por minuto (`429`); outra pergunta em andamento (`409`)
+- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; responde em streaming SSE (`text/event-stream`) com os eventos `tool_start`, `tool_end`, `text_delta` e, por último, `done` ou `error`. Teste com `curl -N`.
+- `POST /api/assistant/conversations/{id}/messages` - Mesma pergunta em streaming, continuando uma conversa do usuário (`404` se não existir). Os status abaixo valem para as duas rotas e são devolvidos antes de o stream abrir. Só premium (`403`); desligado por padrão ou teto de custo do mês atingido (`503`); sem consentimento (`428`); cota do dia esgotada ou mais de 5 perguntas por minuto (`429`); outra pergunta em andamento (`409`)
 - `GET /api/assistant/quota` - Perguntas usadas e restantes no dia (Brasília), horário de renovação, disponibilidade e situação do consentimento. Só premium
 - `POST /api/assistant/consent` - Aceite do consentimento do assistente (`{ "version": "..." }`, a versão devolvida por `/quota`; `400` se não for a atual). Só premium
 

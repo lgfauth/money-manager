@@ -1,23 +1,9 @@
 namespace MoneyManager.Application.DTOs.Response;
 
-/// <summary>Resposta do assistente a uma pergunta.</summary>
-public class AssistantAnswerResponseDto
-{
-    public string ConversationId { get; set; } = string.Empty;
-
-    /// <summary>Id da mensagem de resposta (usado depois na avaliação 👍/👎).</summary>
-    public string MessageId { get; set; } = string.Empty;
-
-    /// <summary><c>Ok</c>, <c>Refused</c>, <c>Error</c> ou <c>Timeout</c>.</summary>
-    public string Status { get; set; } = string.Empty;
-
-    /// <summary>Texto da resposta, ou mensagem amigável quando houve erro ou timeout.</summary>
-    public string Content { get; set; } = string.Empty;
-
-    /// <summary>Tabelas montadas a partir das ferramentas, não do texto do modelo.</summary>
-    public List<AssistantDisplayBlockDto> DisplayBlocks { get; set; } = [];
-}
-
+/// <summary>
+/// Tabela exibida abaixo de uma resposta do assistente, enviada no evento <c>tool_end</c> do
+/// streaming (a resposta em JSON único deixou de existir na especificação 009, tarefa 7).
+/// </summary>
 public class AssistantDisplayBlockDto
 {
     public string ToolName { get; set; } = string.Empty;

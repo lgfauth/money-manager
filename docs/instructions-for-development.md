@@ -180,11 +180,27 @@ Destaques:
 - **Análise de comprovantes por IA** (`Receipts`) — envia imagem para a API da
   Anthropic (Claude) e extrai descrição, valor, data e categoria.
 - **Assistente financeiro** (`Assistant` → `AssistantService`, especificação 009, em construção e
-  desligado por padrão) — `POST /api/assistant/conversations/messages` recebe `{ question }`
-  (validada por `AssistantAskValidator`: obrigatória, até `Assistant:MaxQuestionLength`), cria a
-  conversa e devolve a resposta completa em JSON (`conversationId`, `messageId`, `status` —
-  `Ok`, `Refused`, `Error` ou `Timeout` —, `content` e `displayBlocks`, as tabelas das
-  ferramentas com a fonte). Antes de chamar o modelo, as recusas seguem esta ordem: sem premium
+  desligado por padrão) — `POST /api/assistant/conversations/messages` (conversa nova) e
+  `POST /api/assistant/conversations/{id}/messages` (continua uma conversa do usuário; `404` se
+  não existir) recebem `{ question }` (validada por `AssistantAskValidator`: obrigatória, até
+  `Assistant:MaxQuestionLength`) e respondem em **streaming SSE** (`text/event-stream`, escrito
+  por `SseAssistantEventWriter`, com `Cache-Control: no-cache, no-transform`,
+  `X-Accel-Buffering: no` e buffering de resposta desligado). Cada evento é `event: <nome>` e
+  `data: <json camelCase>`:
+  `tool_start` (`toolUseId`, `toolName`, `label` — rótulo amigável da ferramenta),
+  `tool_end` (`toolUseId`, `toolName`, `isSuccess`, `display` — a tabela com a fonte, só quando
+  ela também é gravada), `text_delta` (`text`), `done` (`conversationId`, `messageId`, `status`
+  `Ok` ou `Refused`, `remainingQuota`, `costUsd`) e `error` (`conversationId`, `messageId`,
+  `status` `Error` ou `Timeout`, `errorCode`, `message` amigável; o texto já recebido deve ser
+  descartado). Cada `tool_start` tem o seu `tool_end` (as ferramentas de uma volta abrem todas
+  antes de executar em paralelo) e o último evento é sempre um único `done` ou `error`. O texto
+  gravado na resposta é exatamente a concatenação dos `text_delta`: o marcador de recusa não é
+  enviado, os espaços nas pontas são descartados e o texto de uma volta que pediu ferramentas fica
+  separado do da seguinte por uma linha em branco. O contrato do serviço é `IAssistantEventWriter`
+  (`OpenAsync` e `WriteAsync`): o stream só abre depois das verificações e da gravação da pergunta,
+  então as recusas abaixo continuam com status HTTP; depois de aberto, toda falha vira `error`. Se o
+  cliente desconectar, a pergunta sai de `Processing` como `Error` (`client_cancelled`) e nenhum
+  evento é enviado. Antes de chamar o modelo, as recusas seguem esta ordem: sem premium
   ativo (verificado no banco a cada pergunta) → `403`; assistente desligado, sem prompt ativo ou
   sem chave da Anthropic → `503` (`AssistantUnavailableException`); teto de custo do mês atingido
   → `503` (`AssistantCostCapReachedException`); sem consentimento na versão atual
@@ -534,7 +550,7 @@ cálculo de `resumo_por_categoria`, totais, diferença absoluta e percentual, no
 nome, lida direto do repositório, sem criar fatura nem atualizar status), `listar_categorias`
 (`ListCategoriesTool`: categorias ativas com id e tipo) e `detectar_recorrencias`
 (`DetectRecurrencesTool`: lançamentos com a mesma descrição normalizada em todos os últimos N meses
-completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`LlmRequest`/`LlmResponse`, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`: cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
+completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
 próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.
@@ -732,7 +748,7 @@ um segredo ou integração novo, inclua-o em `EnvironmentRequirements`.
 | Integração | Componente | Uso |
 |---|---|---|
 | **Anthropic (Claude)** | `AnthropicReceiptAnalysisService` | Análise de comprovantes por imagem → JSON estruturado (descrição, valor, data, categoria). Chamada pelo SDK oficial (`IAnthropicClient` de `AddAnthropicClient`), resposta única, raciocínio desligado e `max_tokens` 1024. Erros viram `InvalidOperationException`: chave ausente, rede ou tempo esgotado → "indisponível"; status de erro da API → "Falha na extração do comprovante. Status: …" (o `ReceiptsController` responde 502 nos dois casos). Registrado na API Operacional |
-| **Anthropic (Claude)** | `AnthropicLlmClient` / `ILlmClient` | Chamadas do assistente financeiro (`AssistantService`): Messages API sem streaming, com ferramentas, `max_tokens` de `Assistant:MaxOutputTokens`, esforço `low`, cache de prompt e raciocínio devolvido sem alteração entre as voltas. Cliente do SDK próprio com `Assistant:MaxRetries` novas tentativas (429, 5xx, rede); o loop cancela a chamada ao fim de `Assistant:TimeoutSeconds`. Falhas viram `LlmException` (`provider_rate_limited`, `provider_unavailable`, `provider_rejected`, `provider_invalid_response`). Registrado na API Operacional |
+| **Anthropic (Claude)** | `AnthropicLlmClient` / `ILlmClient` | Chamadas do assistente financeiro (`AssistantService`): Messages API em streaming (`CreateStreaming`), com ferramentas, `max_tokens` de `Assistant:MaxOutputTokens`, esforço `low`, cache de prompt e raciocínio devolvido sem alteração entre as voltas. Cliente do SDK próprio com `Assistant:MaxRetries` novas tentativas (429, 5xx, rede), que só acontecem antes de a resposta começar; um evento de erro no meio do streaming ou a conexão encerrada sem `message_stop` encerram a chamada, sem repetir texto. O loop cancela a chamada ao fim de `Assistant:TimeoutSeconds`. Falhas viram `LlmException` (`provider_rate_limited`, `provider_unavailable`, `provider_rejected`, `provider_invalid_response`). Registrado na API Operacional |
 | **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming do SDK oficial (`IAnthropicClient.Messages.CreateStreaming`, sem novas tentativas automáticas; o fim da mensagem é conferido pelo evento `message_stop`) → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, tempo esgotado, 408, 429, 5xx/529, erro temporário no meio do streaming, evento ilegível ou streaming encerrado antes do fim) ou definitiva (chave ausente, recusa, `max_tokens`, demais 4xx e erros no meio do streaming, JSON inválido); quem decide repetir é o Worker. Registrado no Worker |
 | **Open Finance (Pluggy via MCP)** | `BankMcpClient` / `IBankMcpClient` | Sincronização de contas e transações bancárias |
 | **EfiBank** | `EfiBankPaymentGateway` / `IPaymentGateway` | Gateway de pagamento para assinaturas |

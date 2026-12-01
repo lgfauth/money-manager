@@ -32,6 +32,9 @@ public interface IAssistantAccessService
     /// conferidos antes, pelo <see cref="AssistantService"/>.
     /// </summary>
     Task EnsureCanAskAsync(string userId, AssistantSettings settings);
+
+    /// <summary>Perguntas que ainda restam hoje (calendário de Brasília) com a cota de <paramref name="settings"/>.</summary>
+    Task<int> GetRemainingQuotaAsync(string userId, AssistantSettings settings);
 }
 
 /// <summary>
@@ -144,6 +147,15 @@ public class AssistantAccessService : IAssistantAccessService
         var (used, resetsAtUtc) = await CountUsedTodayAsync(userId, now);
         if (used >= settings.DailyQuota)
             throw new AssistantQuotaExceededException(settings.DailyQuota, resetsAtUtc, BuildQuotaMessage(settings.DailyQuota, resetsAtUtc));
+    }
+
+    public async Task<int> GetRemainingQuotaAsync(string userId, AssistantSettings settings)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var (used, _) = await CountUsedTodayAsync(userId, _timeProvider.GetUtcNow());
+        return (int)Math.Max(0, settings.DailyQuota - used);
     }
 
     private async Task<AssistantQuotaResponseDto> BuildStatusAsync(string userId)

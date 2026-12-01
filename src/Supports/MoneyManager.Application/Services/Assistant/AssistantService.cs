@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MoneyManager.Application.DTOs.Request;
@@ -14,28 +15,32 @@ namespace MoneyManager.Application.Services.Assistant;
 public interface IAssistantService
 {
     /// <summary>
-    /// Responde uma pergunta do usuário. Sem <paramref name="conversationId"/>, cria a conversa.
-    /// Recusa com exceção antes de chamar o modelo, nesta ordem: sem premium ativo
-    /// (<see cref="PremiumRequiredException"/>), assistente indisponível
+    /// Responde uma pergunta do usuário em streaming, pelos eventos de <paramref name="writer"/>.
+    /// Sem <paramref name="conversationId"/>, cria a conversa. Antes de abrir o stream
+    /// (<see cref="IAssistantEventWriter.OpenAsync"/>), recusa com exceção, nesta ordem: sem premium
+    /// ativo (<see cref="PremiumRequiredException"/>), assistente indisponível
     /// (<see cref="AssistantUnavailableException"/>), limites de acesso do
     /// <see cref="IAssistantAccessService"/> (teto de custo, consentimento e cota), conversa
     /// inexistente (<see cref="KeyNotFoundException"/>) e outra pergunta do usuário em andamento
-    /// (<see cref="AssistantQuestionInProgressException"/>). Depois disso, falha do modelo, timeout
-    /// e limite de voltas viram resposta amigável com o status correspondente.
+    /// (<see cref="AssistantQuestionInProgressException"/>). Depois de aberto, falha do modelo,
+    /// timeout e limite de voltas viram evento <c>error</c>; o fim normal é o evento <c>done</c>.
+    /// Se o cliente cancelar, a pergunta sai de <c>Processing</c> e o cancelamento é propagado.
     /// </summary>
-    Task<AssistantAnswerResponseDto> AskAsync(
+    Task AskAsync(
         string userId,
         string? conversationId,
         AssistantAskRequestDto request,
+        IAssistantEventWriter writer,
         CancellationToken cancellationToken);
 }
 
 /// <summary>
 /// Loop do agente: monta o contexto (prompt ativo, histórico só com texto e ferramentas), chama o
-/// modelo, executa as ferramentas pedidas (em paralelo) e devolve os resultados até o modelo
-/// responder só com texto, até <see cref="AssistantOptions.MaxIterations"/> voltas ou
-/// <see cref="AssistantOptions.TimeoutSeconds"/> segundos. Grava pergunta, resposta, chamadas de
-/// ferramenta, tokens, custo, latência e versão do prompt.
+/// modelo em streaming, executa as ferramentas pedidas (em paralelo) e devolve os resultados até o
+/// modelo responder só com texto, até <see cref="AssistantOptions.MaxIterations"/> voltas ou
+/// <see cref="AssistantOptions.TimeoutSeconds"/> segundos. Emite <c>tool_start</c>, <c>tool_end</c>
+/// e <c>text_delta</c> durante o loop e <c>done</c> ou <c>error</c> no fim. Grava pergunta,
+/// resposta, chamadas de ferramenta, tokens, custo, latência e versão do prompt.
 /// </summary>
 public class AssistantService : IAssistantService
 {
@@ -105,13 +110,15 @@ public class AssistantService : IAssistantService
         _logger = logger;
     }
 
-    public async Task<AssistantAnswerResponseDto> AskAsync(
+    public async Task AskAsync(
         string userId,
         string? conversationId,
         AssistantAskRequestDto request,
+        IAssistantEventWriter writer,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        ArgumentNullException.ThrowIfNull(writer);
         var question = request.Question.Trim();
 
         // Premium verificado no banco a cada pergunta: a revogação vale na requisição seguinte
@@ -169,7 +176,9 @@ public class AssistantService : IAssistantService
         };
 
         var stopwatch = Stopwatch.StartNew();
-        var outcome = await RunLoopAsync(userId, conversation.Id, answer.Id, settings.Model, prompt, history, question, cancellationToken);
+        var outcome = await RunLoopAsync(
+            new LoopContext(userId, conversation.Id, answer.Id, settings.Model, prompt, writer),
+            history, question, cancellationToken);
         stopwatch.Stop();
 
         answer.Content = outcome.Content;
@@ -197,7 +206,17 @@ public class AssistantService : IAssistantService
         if (outcome.ErrorCode == ErrorCodes.ClientCancelled)
             throw new OperationCanceledException(cancellationToken);
 
-        return MapResponse(conversation.Id, answer);
+        // Evento final: done para resposta (inclusive recusa fora do domínio), error para falha
+        AssistantStreamEvent final = answer.Status is AssistantMessageStatus.Ok or AssistantMessageStatus.Refused
+            ? new AssistantDoneEvent(
+                conversation.Id,
+                answer.Id,
+                answer.Status.ToString(),
+                await _accessService.GetRemainingQuotaAsync(userId, settings),
+                answer.CostUsd)
+            : new AssistantErrorEvent(conversation.Id, answer.Id, answer.Status.ToString(), answer.ErrorCode ?? ErrorCodes.InternalError, answer.Content);
+
+        await writer.WriteAsync(final, cancellationToken);
     }
 
     private async Task<AssistantConversation?> LoadConversationAsync(string userId, string? conversationId)
@@ -242,18 +261,15 @@ public class AssistantService : IAssistantService
     }
 
     private async Task<LoopOutcome> RunLoopAsync(
-        string userId,
-        string conversationId,
-        string messageId,
-        string model,
-        AssistantPrompt prompt,
+        LoopContext loop,
         IReadOnlyList<LlmMessage> history,
         string question,
         CancellationToken requestCancellation)
     {
         var outcome = new LoopOutcome();
+        var answerText = new AnswerTextStream(OutOfDomainMarker);
         var messages = new List<LlmMessage>(history) { LlmMessage.UserText(question) };
-        var toolContext = new ToolContext(userId);
+        var toolContext = new ToolContext(loop.UserId);
         var systemContext = BuildSystemContext();
         var tools = _toolRegistry.GetDefinitions();
 
@@ -261,14 +277,22 @@ public class AssistantService : IAssistantService
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(requestCancellation, timeout.Token);
         var cancellationToken = linked.Token;
 
+        // Trecho de texto do modelo → evento text_delta, já sem o marcador de recusa e sem espaços nas pontas
+        Task EmitText(string text, CancellationToken token)
+            => loop.Writer.WriteAsync(new AssistantTextDeltaEvent(text), token);
+
         try
         {
+            // A partir daqui as recusas viram evento: o cliente já recebeu o 200 e o stream
+            await loop.Writer.OpenAsync(cancellationToken);
+
             while (outcome.Iterations < _options.MaxIterations)
             {
                 outcome.Iterations++;
                 var callStopwatch = Stopwatch.StartNew();
-                var response = await _llmClient.CompleteAsync(
-                    new LlmRequest(model, prompt.Content, systemContext, tools, messages, _options.MaxOutputTokens),
+                var response = await _llmClient.StreamAsync(
+                    new LlmRequest(loop.Model, loop.Prompt.Content, systemContext, tools, messages, _options.MaxOutputTokens),
+                    (chunk, token) => answerText.AppendAsync(chunk, EmitText, token),
                     cancellationToken);
                 outcome.Usage = outcome.Usage.Add(response.Usage);
 
@@ -276,23 +300,27 @@ public class AssistantService : IAssistantService
                     "Assistente chamou o modelo: conversa {ConversationId}, mensagem {MessageId}, volta {Iteration}, " +
                     "parada {StopReason}, entrada {InputTokens}, saída {OutputTokens}, cache gravado {CacheCreationInputTokens}, " +
                     "cache lido {CacheReadInputTokens}, {DurationMs} ms",
-                    conversationId, messageId, outcome.Iterations, response.RawStopReason, response.Usage.InputTokens,
+                    loop.ConversationId, loop.MessageId, outcome.Iterations, response.RawStopReason, response.Usage.InputTokens,
                     response.Usage.OutputTokens, response.Usage.CacheCreationInputTokens, response.Usage.CacheReadInputTokens,
                     callStopwatch.ElapsedMilliseconds);
 
                 switch (response.StopReason)
                 {
                     case LlmStopReason.EndTurn:
-                        return outcome.Finish(ExtractText(response));
+                        await answerText.CompleteAsync(EmitText, cancellationToken);
+                        return outcome.Finish(answerText.Text, answerText.IsRefusal);
 
                     case LlmStopReason.ToolUse:
                         var toolUses = response.Content.OfType<LlmToolUseBlock>().ToList();
                         if (toolUses.Count == 0)
                             return outcome.Fail(AssistantMessageStatus.Error, ErrorCodes.UnexpectedStop, ErrorMessage);
 
+                        // Texto desta volta (ex.: "Vou consultar...") fica separado do texto da próxima
+                        await answerText.EndTurnAsync(EmitText, cancellationToken);
+
                         // A resposta do modelo volta inteira (inclusive raciocínio), seguida dos resultados
                         messages.Add(new LlmMessage(LlmRole.Assistant, response.Content));
-                        var results = await ExecuteToolsAsync(toolUses, toolContext, conversationId, messageId, outcome, cancellationToken);
+                        var results = await ExecuteToolsAsync(toolUses, toolContext, loop, outcome, cancellationToken);
                         messages.Add(new LlmMessage(LlmRole.User, results));
                         break;
 
@@ -321,27 +349,43 @@ public class AssistantService : IAssistantService
         {
             _logger.LogWarning(
                 "Falha do provedor no assistente: conversa {ConversationId}, mensagem {MessageId}, {ErrorCode}",
-                conversationId, messageId, ex.ErrorCode);
+                loop.ConversationId, loop.MessageId, ex.ErrorCode);
             return outcome.Fail(AssistantMessageStatus.Error, ex.ErrorCode, ErrorMessage);
+        }
+        catch (Exception ex) when (requestCancellation.IsCancellationRequested)
+        {
+            // Escrever para um cliente que já desconectou falha com erro de E/S, não com cancelamento
+            _logger.LogInformation(ex,
+                "Cliente desconectou durante a resposta do assistente: conversa {ConversationId}, mensagem {MessageId}",
+                loop.ConversationId, loop.MessageId);
+            return outcome.Fail(AssistantMessageStatus.Error, ErrorCodes.ClientCancelled, ErrorMessage);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex,
                 "Erro inesperado no assistente: conversa {ConversationId}, mensagem {MessageId}, {ErrorCode}",
-                conversationId, messageId, ErrorCodes.InternalError);
+                loop.ConversationId, loop.MessageId, ErrorCodes.InternalError);
             return outcome.Fail(AssistantMessageStatus.Error, ErrorCodes.InternalError, ErrorMessage);
         }
     }
 
-    /// <summary>Executa em paralelo as ferramentas de uma volta e devolve os resultados na mesma ordem.</summary>
+    /// <summary>
+    /// Executa em paralelo as ferramentas de uma volta e devolve os resultados na mesma ordem. Emite
+    /// todos os <c>tool_start</c> antes de executar e os <c>tool_end</c> na mesma ordem depois.
+    /// </summary>
     private async Task<List<LlmContentBlock>> ExecuteToolsAsync(
         IReadOnlyList<LlmToolUseBlock> toolUses,
         ToolContext toolContext,
-        string conversationId,
-        string messageId,
+        LoopContext loop,
         LoopOutcome outcome,
         CancellationToken cancellationToken)
     {
+        foreach (var toolUse in toolUses)
+        {
+            var label = _toolRegistry.GetStatusLabel(toolUse.Name, toolUse.Input);
+            await loop.Writer.WriteAsync(new AssistantToolStartEvent(toolUse.Id, toolUse.Name, label), cancellationToken);
+        }
+
         var executions = await Task.WhenAll(toolUses.Select(async toolUse =>
         {
             var stopwatch = Stopwatch.StartNew();
@@ -355,7 +399,7 @@ public class AssistantService : IAssistantService
             _logger.LogInformation(
                 "Assistente executou ferramenta {ToolName}: conversa {ConversationId}, mensagem {MessageId}, " +
                 "sucesso {IsSuccess}, {ErrorCode}, {DurationMs} ms",
-                toolUse.Name, conversationId, messageId, !result.IsError, result.ErrorCode, durationMs);
+                toolUse.Name, loop.ConversationId, loop.MessageId, !result.IsError, result.ErrorCode, durationMs);
 
             outcome.ToolCalls.Add(new AssistantToolCall
             {
@@ -367,9 +411,15 @@ public class AssistantService : IAssistantService
                 DurationMs = durationMs
             });
 
+            // A tabela vai ao cliente só se também for gravada: reabrir a conversa mostra o mesmo
+            AssistantDisplayBlockDto? display = null;
             if (!result.IsError && result.Display is not null && outcome.DisplayBlocks.Count < MaxDisplayBlocks)
+            {
                 outcome.DisplayBlocks.Add(result.Display);
+                display = MapDisplayBlock(result.Display);
+            }
 
+            await loop.Writer.WriteAsync(new AssistantToolEndEvent(toolUse.Id, toolUse.Name, !result.IsError, display), cancellationToken);
             blocks.Add(new LlmToolResultBlock(toolUse.Id, result.ModelContent, result.IsError));
         }
 
@@ -392,9 +442,6 @@ public class AssistantService : IAssistantService
             - Quando recusar uma pergunta por estar fora das finanças do usuário no app, comece a resposta exatamente com {OutOfDomainMarker} e escreva a recusa logo depois. Não use esse marcador em nenhuma outra situação.
             """;
     }
-
-    private static string ExtractText(LlmResponse response)
-        => string.Concat(response.Content.OfType<LlmTextBlock>().Select(block => block.Text)).Trim();
 
     private static string BuildTitle(string question)
     {
@@ -427,15 +474,6 @@ public class AssistantService : IAssistantService
 
         await _unitOfWork.SaveChangesAsync();
     }
-
-    private static AssistantAnswerResponseDto MapResponse(string conversationId, AssistantMessage answer) => new()
-    {
-        ConversationId = conversationId,
-        MessageId = answer.Id,
-        Status = answer.Status.ToString(),
-        Content = answer.Content,
-        DisplayBlocks = answer.DisplayBlocks.Select(MapDisplayBlock).ToList()
-    };
 
     internal static AssistantDisplayBlockDto MapDisplayBlock(AssistantDisplayBlock block) => new()
     {
@@ -471,17 +509,18 @@ public class AssistantService : IAssistantService
         public string? ErrorCode { get; private set; }
         public string Content { get; private set; } = string.Empty;
 
-        public LoopOutcome Finish(string text)
+        /// <summary>
+        /// Resposta concluída. <paramref name="text"/> é exatamente o texto enviado em
+        /// <c>text_delta</c>, já sem o marcador de recusa.
+        /// </summary>
+        public LoopOutcome Finish(string text, bool refused)
         {
-            var refused = text.StartsWith(OutOfDomainMarker, StringComparison.Ordinal);
-            var cleaned = text.Replace(OutOfDomainMarker, string.Empty, StringComparison.Ordinal).Trim();
-
             // Resposta vazia não tem o que mostrar ao usuário
-            if (cleaned.Length == 0)
+            if (text.Length == 0)
                 return Fail(AssistantMessageStatus.Error, ErrorCodes.UnexpectedStop, ErrorMessage);
 
             Status = refused ? AssistantMessageStatus.Refused : AssistantMessageStatus.Ok;
-            Content = cleaned;
+            Content = text;
             return this;
         }
 
@@ -492,5 +531,113 @@ public class AssistantService : IAssistantService
             Content = friendlyMessage;
             return this;
         }
+    }
+
+    private sealed record LoopContext(
+        string UserId,
+        string ConversationId,
+        string MessageId,
+        string Model,
+        AssistantPrompt Prompt,
+        IAssistantEventWriter Writer);
+}
+
+/// <summary>
+/// Texto da resposta enviado aos poucos (<c>text_delta</c>). Regras, para o texto gravado ser
+/// exatamente a concatenação dos trechos enviados:
+/// <list type="bullet">
+/// <item>o marcador de recusa no início é retirado (o começo fica retido até dar para decidir);</item>
+/// <item>espaços no início são ignorados e espaços no fim ficam retidos até chegar mais texto, então
+/// a resposta termina sem espaços sobrando;</item>
+/// <item>o texto de uma volta que pediu ferramentas fica separado do da próxima por uma linha em branco.</item>
+/// </list>
+/// </summary>
+internal sealed class AnswerTextStream
+{
+    private const string TurnSeparator = "\n\n";
+
+    private readonly string _refusalMarker;
+    private readonly StringBuilder _sent = new();
+    private readonly StringBuilder _undecided = new();
+    private string _heldWhitespace = string.Empty;
+    private bool _decided;
+
+    public AnswerTextStream(string refusalMarker)
+    {
+        _refusalMarker = refusalMarker;
+    }
+
+    /// <summary>Texto já enviado ao cliente.</summary>
+    public string Text => _sent.ToString();
+
+    /// <summary>Verdadeiro quando a resposta começou com o marcador de recusa fora do domínio.</summary>
+    public bool IsRefusal { get; private set; }
+
+    public async Task AppendAsync(string chunk, Func<string, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        if (_decided)
+        {
+            await SendAsync(chunk, emit, cancellationToken);
+            return;
+        }
+
+        _undecided.Append(chunk);
+        var start = _undecided.ToString().TrimStart();
+        if (start.Length == 0 || (start.Length < _refusalMarker.Length && _refusalMarker.StartsWith(start, StringComparison.Ordinal)))
+            return; // ainda pode ser o marcador: espera mais texto
+
+        await DecideAsync(start, emit, cancellationToken);
+    }
+
+    /// <summary>Fim de uma volta com ferramentas: o próximo texto começa depois de uma linha em branco.</summary>
+    public async Task EndTurnAsync(Func<string, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        await CompleteAsync(emit, cancellationToken);
+        if (_sent.Length > 0)
+            _heldWhitespace = TurnSeparator;
+    }
+
+    /// <summary>Fim da resposta: libera um começo retido que não chegou a formar o marcador.</summary>
+    public async Task CompleteAsync(Func<string, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        if (_decided)
+            return;
+
+        var start = _undecided.ToString().TrimStart();
+        if (start.Length > 0)
+            await DecideAsync(start, emit, cancellationToken);
+    }
+
+    private async Task DecideAsync(string start, Func<string, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        _decided = true;
+        _undecided.Clear();
+
+        if (start.StartsWith(_refusalMarker, StringComparison.Ordinal))
+        {
+            IsRefusal = true;
+            start = start[_refusalMarker.Length..];
+        }
+
+        await SendAsync(start, emit, cancellationToken);
+    }
+
+    private async Task SendAsync(string text, Func<string, CancellationToken, Task> emit, CancellationToken cancellationToken)
+    {
+        if (_sent.Length == 0)
+            text = text.TrimStart();
+
+        var content = text.TrimEnd();
+        if (content.Length == 0)
+        {
+            if (_sent.Length > 0)
+                _heldWhitespace += text;
+            return;
+        }
+
+        var output = _heldWhitespace + content;
+        _heldWhitespace = text[content.Length..];
+        _sent.Append(output);
+        await emit(output, cancellationToken);
     }
 }
