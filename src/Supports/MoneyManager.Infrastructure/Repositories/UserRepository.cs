@@ -27,4 +27,14 @@ public class UserRepository : Repository<User>, IUserRepository
             .Limit(take)
             .ToListAsync();
     }
+
+    public async Task<IReadOnlyList<string>> GetAllIdsAsync()
+    {
+        var documents = await Collection.Find(Builders<User>.Filter.Empty)
+            .Project(Builders<User>.Projection.Include("_id"))
+            .ToListAsync();
+
+        // O _id é ObjectId no banco; nas demais coleções o userId é guardado como texto
+        return documents.Select(d => d["_id"].ToString()!).ToList();
+    }
 }

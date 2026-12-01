@@ -142,7 +142,8 @@ Regras estruturais:
   `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
-  que apaga todas as coleções de `UserDataCollections`) e a desvinculação de conexão bancária (`BankConnectionService`), além dos
+  que apaga todas as coleções de `UserDataCollections`), a limpeza de dados órfãos do
+  Backoffice (`OrphanUserDataCleanupService`) e a desvinculação de conexão bancária (`BankConnectionService`), além dos
   arquivos temporários de importação de fatura (`CreditCardInvoiceImportFile`),
   apagados ao fim do processamento e expirados por TTL de 24 horas.
 - **User Isolation** — consultas de dados do usuário devem filtrar por `UserId`.
@@ -319,6 +320,16 @@ Destaques:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
   `InvoiceImportWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
+- **Limpeza de dados órfãos** (`AdminMaintenanceController` →
+  `OrphanUserDataCleanupService`, na Application) — órfão é o documento de uma coleção de
+  `UserDataCollections` cujo `userId` está preenchido e não é igual, como texto, ao `_id` de
+  nenhum usuário existente (usuários com `IsDeleted` contam como existentes; documentos sem
+  `userId` nunca entram). `POST /api/admin/maintenance/orphan-user-data/simulate` (política
+  `AdminOperator`) só conta, por coleção; `POST /api/admin/maintenance/orphan-user-data/delete`
+  (política `AdminAdmin`) recalcula e apaga fisicamente, devolvendo o que foi apagado. As duas
+  exigem `reason` com pelo menos 10 caracteres e gravam auditoria com o alvo `all`. A execução é
+  interrompida se nenhum usuário for lido. Em produção, executar só após conferir a simulação e
+  fazer backup.
 - **CORS restrito** às origens de `ADMIN_PORTAL_ALLOWED_ORIGINS`.
 - Edição de **documentos legais** (termos de uso e política de privacidade) em
   Markdown, renderizados com `Markdig`.

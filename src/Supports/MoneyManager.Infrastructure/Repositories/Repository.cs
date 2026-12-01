@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MoneyManager.Domain.Exceptions;
 using MoneyManager.Domain.Interfaces;
@@ -82,5 +83,28 @@ public class Repository<T> : IRepository<T> where T : class
     {
         var filter = Builders<T>.Filter.Eq("userId", userId);
         return await Collection.CountDocumentsAsync(filter);
+    }
+
+    // Documentos com userId nulo, ausente ou vazio nunca entram no resultado
+    public virtual async Task<IReadOnlyList<string>> GetDistinctUserIdsAsync()
+    {
+        var filter = Builders<T>.Filter.And(
+            Builders<T>.Filter.Type("userId", BsonType.String),
+            Builders<T>.Filter.Ne("userId", string.Empty));
+        var cursor = await Collection.DistinctAsync<string>("userId", filter);
+        return await cursor.ToListAsync();
+    }
+
+    public virtual async Task<long> DeleteManyByUserIdsAsync(IEnumerable<string> userIds)
+    {
+        var ids = userIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return 0;
+        }
+
+        var filter = Builders<T>.Filter.In("userId", ids);
+        var result = await Collection.DeleteManyAsync(filter);
+        return result.DeletedCount;
     }
 }

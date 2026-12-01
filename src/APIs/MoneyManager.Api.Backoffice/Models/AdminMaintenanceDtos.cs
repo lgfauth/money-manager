@@ -20,6 +20,11 @@ public sealed class AdminBankFullResyncRequest
     public string? Reason { get; set; }
 }
 
+public sealed class AdminOrphanUserDataCleanupRequest
+{
+    public string? Reason { get; set; }
+}
+
 public sealed class AdminAuditActionItemDto
 {
     public string Id { get; set; } = string.Empty;

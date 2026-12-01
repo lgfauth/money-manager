@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Api.Administration.Models;
 using MoneyManager.Api.Administration.Services;
+using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.WorkerControl;
@@ -15,6 +16,7 @@ public sealed class AdminMaintenanceController : ControllerBase
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IOpenBankingCategoryMigrationService _categoryMigrationService;
+    private readonly IOrphanUserDataCleanupService _orphanCleanupService;
     private readonly WorkerCommandQueueService _commandQueueService;
     private readonly AdminAuditService _auditService;
     private readonly ILogger<AdminMaintenanceController> _logger;
@@ -22,12 +24,14 @@ public sealed class AdminMaintenanceController : ControllerBase
     public AdminMaintenanceController(
         IUnitOfWork unitOfWork,
         IOpenBankingCategoryMigrationService categoryMigrationService,
+        IOrphanUserDataCleanupService orphanCleanupService,
         WorkerCommandQueueService commandQueueService,
         AdminAuditService auditService,
         ILogger<AdminMaintenanceController> logger)
     {
         _unitOfWork = unitOfWork;
         _categoryMigrationService = categoryMigrationService;
+        _orphanCleanupService = orphanCleanupService;
         _commandQueueService = commandQueueService;
         _auditService = auditService;
         _logger = logger;
@@ -313,6 +317,71 @@ public sealed class AdminMaintenanceController : ControllerBase
                 errorMessage: ex.Message);
 
             return StatusCode(500, new { message = "Erro ao executar re-sync completo", errors = new[] { ex.Message } });
+        }
+    }
+
+    // Dados órfãos de contas excluídas: documentos das coleções de dados de usuário cujo userId
+    // não corresponde a nenhum usuário existente. A simulação só conta; a execução apaga e é
+    // restrita ao papel Admin. Documentos sem userId nunca entram na conta.
+    [HttpPost("maintenance/orphan-user-data/simulate")]
+    [Authorize(Policy = AdminPolicies.Operator)]
+    public Task<IActionResult> SimulateOrphanUserDataCleanup([FromBody] AdminOrphanUserDataCleanupRequest? request)
+        => RunOrphanUserDataCleanupAsync(
+            request,
+            "maintenance/orphan-user-data/simulate",
+            _orphanCleanupService.SimulateAsync,
+            "Erro ao simular a limpeza de dados órfãos");
+
+    [HttpPost("maintenance/orphan-user-data/delete")]
+    [Authorize(Policy = AdminPolicies.Admin)]
+    public Task<IActionResult> DeleteOrphanUserData([FromBody] AdminOrphanUserDataCleanupRequest? request)
+        => RunOrphanUserDataCleanupAsync(
+            request,
+            "maintenance/orphan-user-data/delete",
+            _orphanCleanupService.ExecuteAsync,
+            "Erro ao executar a limpeza de dados órfãos");
+
+    private async Task<IActionResult> RunOrphanUserDataCleanupAsync(
+        AdminOrphanUserDataCleanupRequest? request,
+        string action,
+        Func<Task<OrphanUserDataCleanupResponseDto>> run,
+        string errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(request?.Reason) || request.Reason.Trim().Length < 10)
+        {
+            return BadRequest(new { message = "reason is required and must have at least 10 characters" });
+        }
+
+        var operatorUsername = User.Identity?.Name ?? "unknown";
+
+        try
+        {
+            var result = await run();
+
+            await _auditService.RecordAsync(
+                action: action,
+                operatorUsername: operatorUsername,
+                targetUserId: "all",
+                parameters: request,
+                isSuccess: true,
+                result: result);
+
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "{ErrorMessage} ({Action})", errorMessage, action);
+
+            await _auditService.RecordAsync(
+                action: action,
+                operatorUsername: operatorUsername,
+                targetUserId: "all",
+                parameters: request,
+                isSuccess: false,
+                result: null,
+                errorMessage: ex.Message);
+
+            return StatusCode(500, new { message = errorMessage, errors = new[] { ex.Message } });
         }
     }
 }
