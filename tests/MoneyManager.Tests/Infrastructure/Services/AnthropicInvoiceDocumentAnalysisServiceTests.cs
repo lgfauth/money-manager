@@ -1,12 +1,10 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using MoneyManager.Application.Services;
 using MoneyManager.Domain.Enums;
 using MoneyManager.Domain.Exceptions;
 using MoneyManager.Infrastructure.Services.AI;
-using NSubstitute;
 using Xunit;
 
 namespace MoneyManager.Tests.Infrastructure.Services;
@@ -35,18 +33,9 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
 
     private static AnthropicInvoiceDocumentAnalysisService CreateService(StubHandler handler, string? apiKey = "test-key")
     {
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient("anthropic").Returns(new HttpClient(handler));
-
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Anthropic:ApiKey"] = apiKey,
-                ["Anthropic:Model"] = "claude-haiku-5-5"
-            })
-            .Build();
-
-        return new AnthropicInvoiceDocumentAnalysisService(factory, configuration);
+        var settings = new AnthropicSettings(apiKey, "claude-haiku-5-5");
+        var client = AnthropicServiceCollectionExtensions.CreateClient(new HttpClient(handler), settings, TimeSpan.FromMinutes(10));
+        return new AnthropicInvoiceDocumentAnalysisService(client, settings);
     }
 
     /// <summary>Monta um corpo SSE como o da API de mensagens com streaming.</summary>
@@ -116,7 +105,8 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
         var last = content[content.GetArrayLength() - 1].GetProperty("text").GetString();
         Assert.Contains("</document>", last);
         Assert.Contains("Today's date is 2026-11-09.", last);
-        Assert.Equal("test-key", handler.LastApiKey);
+        // O SDK 13.x envia a chave da API como "Authorization: Bearer"
+        Assert.Equal("Bearer test-key", handler.LastAuthorization);
     }
 
     [Fact]
@@ -712,13 +702,16 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
     public async Task AnalyzeAsync_WhenClientErrorStatus_ShouldThrowDefinitiveFailure(HttpStatusCode status)
     {
         // Arrange
-        var service = CreateService(new StubHandler(status, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\"}}"));
+        var handler = new StubHandler(status, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\"}}");
+        var service = CreateService(handler);
 
         // Act
         var ex = await Assert.ThrowsAsync<InvoiceDocumentAnalysisException>(() => service.AnalyzeAsync(PdfRequest));
 
         // Assert
         Assert.False(ex.IsTransient);
+        Assert.Contains("Não foi possível enviar a fatura", ex.Message);
+        Assert.Equal(1, handler.CallCount);
     }
 
     // --- Erros temporários ---
@@ -732,14 +725,16 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
     public async Task AnalyzeAsync_WhenServerErrorOrRateLimited_ShouldThrowTransientFailure(int status)
     {
         // Arrange
-        var service = CreateService(new StubHandler((HttpStatusCode)status, "{\"type\":\"error\"}"));
+        var handler = new StubHandler((HttpStatusCode)status, "{\"type\":\"error\"}");
+        var service = CreateService(handler);
 
         // Act
         var ex = await Assert.ThrowsAsync<InvoiceDocumentAnalysisException>(() => service.AnalyzeAsync(PdfRequest));
 
-        // Assert
+        // Assert — sem nova tentativa do SDK: quem decide repetir é o Worker
         Assert.True(ex.IsTransient);
         Assert.Contains("indisponível", ex.Message);
+        Assert.Equal(1, handler.CallCount);
     }
 
     [Fact]
@@ -768,6 +763,57 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
 
         // Assert
         Assert.True(ex.IsTransient);
+        Assert.Contains("indisponível", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("api_error")]
+    [InlineData("rate_limit_error")]
+    [InlineData("timeout_error")]
+    public async Task AnalyzeAsync_WhenStreamReportsOtherTransientError_ShouldThrowTransientFailure(string errorType)
+    {
+        // Arrange
+        var body = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n" +
+                   $"event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"{errorType}\",\"message\":\"x\"}}}}\n\n";
+        var service = CreateService(new StubHandler(HttpStatusCode.OK, body));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<InvoiceDocumentAnalysisException>(() => service.AnalyzeAsync(PdfRequest));
+
+        // Assert
+        Assert.True(ex.IsTransient);
+        Assert.Contains("indisponível", ex.Message);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_WhenStreamReportsInvalidRequestError_ShouldThrowDefinitiveFailure()
+    {
+        // Arrange
+        var body = "event: message_start\ndata: {\"type\":\"message_start\"}\n\n" +
+                   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad\"}}\n\n";
+        var service = CreateService(new StubHandler(HttpStatusCode.OK, body));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<InvoiceDocumentAnalysisException>(() => service.AnalyzeAsync(PdfRequest));
+
+        // Assert
+        Assert.False(ex.IsTransient);
+        Assert.Contains("Não foi possível enviar a fatura", ex.Message);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_WhenStreamEventIsUnreadable_ShouldThrowTransientFailure()
+    {
+        // Arrange
+        var body = "event: message_start\ndata: {nao e json\n\n";
+        var service = CreateService(new StubHandler(HttpStatusCode.OK, body));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<InvoiceDocumentAnalysisException>(() => service.AnalyzeAsync(PdfRequest));
+
+        // Assert
+        Assert.True(ex.IsTransient);
+        Assert.Contains("indisponível", ex.Message);
     }
 
     [Fact]
@@ -813,7 +859,7 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
         }
 
         public string? LastRequestBody { get; private set; }
-        public string? LastApiKey { get; private set; }
+        public string? LastAuthorization { get; private set; }
         public int CallCount { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -821,7 +867,7 @@ public class AnthropicInvoiceDocumentAnalysisServiceTests
             cancellationToken.ThrowIfCancellationRequested();
             CallCount++;
             LastRequestBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-            LastApiKey = request.Headers.TryGetValues("x-api-key", out var values) ? values.Single() : null;
+            LastAuthorization = request.Headers.Authorization?.ToString();
 
             if (_exception is not null)
                 throw _exception;

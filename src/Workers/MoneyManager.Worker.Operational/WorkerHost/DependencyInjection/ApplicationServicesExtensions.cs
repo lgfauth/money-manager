@@ -44,8 +44,8 @@ internal static class ApplicationServicesExtensions
         services.AddScoped<IPaymentGateway, NullPaymentGateway>();
 
         // Importação de fatura: leitura do documento pela IA (Anthropic). A chave e o modelo vêm de
-        // Anthropic:ApiKey / Anthropic:Model, compartilhados com a API.
-        services.AddHttpClient("anthropic", client => client.Timeout = TimeSpan.FromMinutes(10));
+        // Anthropic:ApiKey / Anthropic:Model, compartilhados com a API, pelo mesmo ponto de registro.
+        services.AddAnthropicClient(TimeSpan.FromMinutes(10));
         services.AddScoped<IInvoiceDocumentAnalysisService, AnthropicInvoiceDocumentAnalysisService>();
         services.AddScoped<ICreditCardImportEligibilityService, CreditCardImportEligibilityService>();
         services.AddScoped<IInvoiceImportReviewService, InvoiceImportReviewService>();

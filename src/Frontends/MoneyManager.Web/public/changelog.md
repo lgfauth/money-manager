@@ -1,3 +1,16 @@
+# Versão 1.4.1-beta
+
+*Lançamento: 1 de dezembro de 2026*
+
+---
+
+## 🐛 Correções e melhorias
+
+### 🗑️ Excluir a conta agora apaga todos os seus dados
+Ao excluir sua conta, o MoneyManager passa a apagar tudo o que guardava sobre você: além de contas, transações, categorias, orçamentos e recorrentes, também são apagados cartões de crédito, faturas e compras no cartão, bancos conectados, assinatura, configurações de saúde financeira, patrimônio, histórico mensal, preferências e relatos enviados. Antes, parte desses dados ficava guardada mesmo depois da exclusão.
+
+---
+
 # Versão 1.4.0-beta
 
 *Lançamento: 11 de novembro de 2026*

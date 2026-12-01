@@ -1,0 +1,95 @@
+using MoneyManager.Domain.Entities;
+using MoneyManager.Domain.Interfaces;
+
+namespace MoneyManager.Application.Services;
+
+/// <summary>
+/// Coleção do MongoDB que guarda dados de um usuário e é apagada no fluxo LGPD.
+/// </summary>
+public abstract class UserDataCollection
+{
+    protected UserDataCollection(string collectionName, Type entityType)
+    {
+        CollectionName = collectionName;
+        EntityType = entityType;
+    }
+
+    /// <summary>Nome da coleção no MongoDB.</summary>
+    public string CollectionName { get; }
+
+    /// <summary>Tipo da entidade do domínio guardada na coleção.</summary>
+    public Type EntityType { get; }
+
+    /// <summary>Apaga fisicamente todos os documentos do usuário na coleção.</summary>
+    public abstract Task DeleteByUserIdAsync(IUnitOfWork unitOfWork, string userId);
+}
+
+/// <summary>
+/// Entidade com identificador de usuário que, de propósito, não é apagada no fluxo LGPD.
+/// </summary>
+public sealed record UserDataExemption(Type EntityType, string Justification);
+
+/// <summary>
+/// Fonte única das coleções com dados de usuário. É usada pela exclusão de conta e deve
+/// receber toda coleção nova que guarde dados de usuário (o teste de cobertura falha se
+/// uma entidade com <c>UserId</c> ficar fora desta lista e de <see cref="Exceptions"/>).
+/// </summary>
+public static class UserDataCollections
+{
+    /// <summary>
+    /// Coleções na ordem de exclusão: primeiro as origens que geram dados novos, depois
+    /// lançamentos e faturas, depois cadastros e, por fim, preferências e demais dados.
+    /// O usuário não entra na lista: ele é apagado por último, à parte.
+    /// </summary>
+    public static IReadOnlyList<UserDataCollection> All { get; } =
+    [
+        // Origens: geram dados novos (sync bancário, recorrências, importações de fatura)
+        Create<BankConnection>("bank_connections", u => u.BankConnections),
+        Create<RecurringTransaction>("recurring_transactions", u => u.RecurringTransactions),
+        Create<CreditCardInvoiceImportFile>("credit_card_invoice_import_files", u => u.CreditCardInvoiceImportFiles),
+        Create<CreditCardInvoiceImport>("credit_card_invoice_imports", u => u.CreditCardInvoiceImports),
+
+        // Lançamentos e faturas
+        Create<Transaction>("transactions", u => u.Transactions),
+        Create<CreditCardTransaction>("credit_card_transactions", u => u.CreditCardTransactions),
+        Create<CreditCardInvoice>("credit_card_invoices", u => u.CreditCardInvoices),
+
+        // Cadastros
+        Create<Account>("accounts", u => u.Accounts),
+        Create<CreditCard>("credit_cards", u => u.CreditCards),
+        Create<Category>("categories", u => u.Categories),
+        Create<Budget>("budgets", u => u.Budgets),
+
+        // Preferências e demais dados
+        Create<UserSettings>("user_settings", u => u.UserSettings),
+        Create<FinancialHealthSettings>("financial_health_settings", u => u.FinancialHealthSettings),
+        Create<PatrimonyBucket>("patrimony_buckets", u => u.PatrimonyBuckets),
+        Create<MonthlySnapshot>("monthly_snapshots", u => u.MonthlySnapshots),
+        Create<Subscription>("subscriptions", u => u.Subscriptions),
+        Create<UserReport>("user_reports", u => u.UserReports),
+    ];
+
+    /// <summary>
+    /// Entidades com identificador de usuário mantidas de propósito, cada uma com a
+    /// justificativa. Hoje vazia: todas as entidades com <c>UserId</c> são apagadas.
+    /// </summary>
+    public static IReadOnlyList<UserDataExemption> Exceptions { get; } = [];
+
+    private static UserDataCollection Create<T>(string collectionName, Func<IUnitOfWork, IRepository<T>> repository)
+        where T : class
+        => new RepositoryUserDataCollection<T>(collectionName, repository);
+
+    private sealed class RepositoryUserDataCollection<T> : UserDataCollection where T : class
+    {
+        private readonly Func<IUnitOfWork, IRepository<T>> _repository;
+
+        public RepositoryUserDataCollection(string collectionName, Func<IUnitOfWork, IRepository<T>> repository)
+            : base(collectionName, typeof(T))
+        {
+            _repository = repository;
+        }
+
+        public override Task DeleteByUserIdAsync(IUnitOfWork unitOfWork, string userId)
+            => _repository(unitOfWork).DeleteManyByUserIdAsync(userId);
+    }
+}

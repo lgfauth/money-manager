@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
-using NSubstitute;
 using Xunit;
 using MoneyManager.Infrastructure.Services.AI;
 
@@ -16,20 +14,11 @@ public class AnthropicReceiptAnalysisServiceTests
     private static AnthropicReceiptAnalysisService CreateService(string responseBody, HttpStatusCode status = HttpStatusCode.OK)
         => CreateService(new StubHandler(status, responseBody));
 
-    private static AnthropicReceiptAnalysisService CreateService(StubHandler handler)
+    private static AnthropicReceiptAnalysisService CreateService(HttpMessageHandler handler, string? apiKey = "test-key")
     {
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient("anthropic").Returns(new HttpClient(handler));
-
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Anthropic:ApiKey"] = "test-key",
-                ["Anthropic:Model"] = "claude-haiku-5-5"
-            })
-            .Build();
-
-        return new AnthropicReceiptAnalysisService(factory, configuration);
+        var settings = new AnthropicSettings(apiKey, "claude-haiku-5-5");
+        var client = AnthropicServiceCollectionExtensions.CreateClient(new HttpClient(handler), settings, TimeSpan.FromSeconds(100));
+        return new AnthropicReceiptAnalysisService(client, settings);
     }
 
     private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
@@ -125,12 +114,93 @@ public class AnthropicReceiptAnalysisServiceTests
         Assert.Contains($"Today's date is {today}.", prompt);
     }
 
+    [Fact]
+    public async Task AnalyzeAsync_WhenNetworkFails_ShouldThrowUnavailable()
+    {
+        // Arrange
+        var service = CreateService(new ThrowingHandler());
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.AnalyzeAsync("base64", "image/png"));
+        Assert.Equal("Serviço de análise indisponível.", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task AnalyzeAsync_WhenApiReturnsErrorStatus_ShouldThrowFailureWithSingleRequest(HttpStatusCode status)
+    {
+        // Arrange
+        var handler = new StubHandler(status, "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"erro da api\"}}");
+        var service = CreateService(handler);
+
+        // Act
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.AnalyzeAsync("base64", "image/png"));
+
+        // Assert
+        Assert.StartsWith("Falha na extração do comprovante. Status:", ex.Message);
+        Assert.DoesNotContain("indisponível", ex.Message);
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("${Anthropic__ApiKey}")]
+    public async Task AnalyzeAsync_WhenKeyNotConfigured_ShouldThrowUnavailableWithoutRequest(string? apiKey)
+    {
+        // Arrange
+        var handler = new StubHandler(HttpStatusCode.OK, "{}");
+        var service = CreateService(handler, apiKey);
+
+        // Act
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.AnalyzeAsync("base64", "image/png"));
+
+        // Assert
+        Assert.Contains("indisponível", ex.Message);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_ShouldSendModelImageBlockAndPromptInOrder()
+    {
+        // Arrange
+        var body = $"{{\"content\":[{{\"type\":\"text\",\"text\":\"{Escape(ReceiptJson)}\"}}],\"stop_reason\":\"end_turn\"}}";
+        var handler = new StubHandler(HttpStatusCode.OK, body);
+        var service = CreateService(handler);
+
+        // Act
+        await service.AnalyzeAsync("aW1n", "image/jpeg");
+
+        // Assert
+        using var request = JsonDocument.Parse(handler.LastRequestBody!);
+        var root = request.RootElement;
+        Assert.Equal("claude-haiku-5-5", root.GetProperty("model").GetString());
+        var message = root.GetProperty("messages")[0];
+        Assert.Equal("user", message.GetProperty("role").GetString());
+        var image = message.GetProperty("content")[0];
+        Assert.Equal("image", image.GetProperty("type").GetString());
+        Assert.Equal("base64", image.GetProperty("source").GetProperty("type").GetString());
+        Assert.Equal("image/jpeg", image.GetProperty("source").GetProperty("media_type").GetString());
+        Assert.Equal("aW1n", image.GetProperty("source").GetProperty("data").GetString());
+        Assert.Equal("text", message.GetProperty("content")[1].GetProperty("type").GetString());
+        Assert.False(root.TryGetProperty("output_config", out _));
+    }
+
+    private sealed class ThrowingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("rede indisponível");
+    }
+
     private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
     {
         public string? LastRequestBody { get; private set; }
+        public int CallCount { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            CallCount++;
             LastRequestBody = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(status)
             {

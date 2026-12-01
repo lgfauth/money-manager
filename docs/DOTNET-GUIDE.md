@@ -289,7 +289,9 @@ builder.Services.AddScoped<ISavingsGoalService, SavingsGoalService>();
 
 ### 3.2 Integrating an External API
 
-The existing pattern uses `IHttpClientFactory` with a named client. Example from `AnthropicReceiptAnalysisService`:
+Calls to Anthropic (Claude) use the official SDK — see **Calling Anthropic (Claude)** below. Every
+other integration (e.g. `BankMcpClient`, `EfiBankPaymentGateway`) uses `IHttpClientFactory` with a
+named client:
 
 **Step 1 — Register the named `HttpClient` in `Program.cs`**:
 
@@ -346,13 +348,59 @@ builder.Services.AddScoped<IMyExternalService, MyExternalService>();
 }
 ```
 
+**Calling Anthropic (Claude)** — use the official SDK (NuGet `Anthropic`, only in
+`MoneyManager.Infrastructure`); never build HTTP requests, headers or the API URL by hand. The client
+is registered in one place, `AddAnthropicClient(timeout)`
+(`Services/AI/AnthropicServiceCollectionExtensions.cs`), called by the API (`Program.cs`, 100 s) and
+by the Worker (`ApplicationServicesExtensions.cs`, 10 min). It registers the named `HttpClient`
+`"anthropic"`, `AnthropicSettings` (key from `Anthropic:ApiKey` without the placeholder, model from
+`Anthropic:Model`, `IsConfigured`) and a scoped `IAnthropicClient` with automatic retries disabled
+and the key always explicit (the SDK never falls back to `ANTHROPIC_API_KEY` or a local profile).
+Inject both into the service and check `IsConfigured` before calling. Example from
+`AnthropicReceiptAnalysisService`:
+
+```csharp
+public AnthropicReceiptAnalysisService(IAnthropicClient client, AnthropicSettings settings) { ... }
+
+var message = await _client.Messages.Create(new MessageCreateParams
+{
+    Model = _settings.Model,
+    MaxTokens = 1024,
+    Thinking = new ThinkingConfigDisabled(),
+    Messages = [new UserMessageParam { Content = new List<ContentBlockParam>
+    {
+        new ImageBlockParam { Source = new Base64ImageSource { Data = fileBase64, MediaType = mimeType } },
+        new TextBlockParam { Text = prompt }
+    } }]
+});
+var text = string.Concat(message.Content.Select(b => b.Value).OfType<TextBlock>().Select(b => b.Text));
+```
+
+Map the SDK's typed exceptions (`Anthropic.Exceptions`) to the project's exceptions:
+`AnthropicApiException` (HTTP status from the API, with `StatusCode` and `ApiMessage`),
+`AnthropicInvalidDataException` (unreadable response) and anything else (network, timeout). Tests
+build the client with `AnthropicServiceCollectionExtensions.CreateClient(new HttpClient(stubHandler), ...)`
+and assert on the JSON body captured by the stub handler.
+
 **Long calls and retries (worker jobs)** — when the call can produce a large response or run for
-minutes, follow `AnthropicInvoiceDocumentAnalysisService`: send with
-`HttpCompletionOption.ResponseHeadersRead` and read the response as a stream (SSE), bound the whole
-call with a linked `CancellationTokenSource`, and classify failures with a domain exception that
-carries `IsTransient` (`InvoiceDocumentAnalysisException`): network errors, timeouts, 408/429/5xx are
-transient (the worker retries), everything else is definitive. Never log the document content,
-base64 or extracted personal data. A service used only by the Worker is registered in
+minutes, follow `AnthropicInvoiceDocumentAnalysisService`: stream with
+`client.Messages.CreateStreaming(...)` (the SDK sets `stream: true`), read only the text deltas of
+`text` blocks, take the stop reason from `message_delta` and require the `message_stop` event — the
+SDK ends the enumeration without an error when the connection drops early, so the service treats a
+missing `message_stop` as a transient failure. Bound the whole call with a linked
+`CancellationTokenSource`, and classify failures with a domain exception that carries `IsTransient`
+(`InvoiceDocumentAnalysisException`):
+
+| SDK exception | Meaning | Classification |
+|---|---|---|
+| `AnthropicApiException` (`StatusCode`) | error status from the API | 408/429/5xx/529 transient, other 4xx definitive |
+| `AnthropicSseException` (`Type`) | error event in the middle of the stream | `overloaded_error`, `api_error`, `rate_limit_error`, `timeout_error` transient, others definitive |
+| `AnthropicInvalidDataException` | unreadable stream event | transient |
+| `AnthropicIOException`, `HttpRequestException`, `IOException`, timeout | network | transient |
+
+Cancellation requested by the caller is rethrown as cancellation. Never log the document content,
+base64, extracted personal data or the SDK exception messages; the domain exception carries only the
+friendly message. A service used only by the Worker is registered in
 `WorkerHost/DependencyInjection/ApplicationServicesExtensions.cs`, not in the API `Program.cs`.
 
 ### 3.3 Database Access
@@ -718,6 +766,13 @@ external integration, add its requirement to the matching lists. When reading a 
 
 - **Soft delete for regular CRUD**: User entities are deleted by setting `IsDeleted = true`. Physical deletes are intentional and limited to the LGPD account-deletion flow (`AccountDeletionService`, via `DeleteManyByUserIdAsync`) and to unlinking a bank connection.
 
+- **Single list of user-data collections (LGPD)**: every MongoDB collection that stores user data must be registered in `UserDataCollections.All` (`MoneyManager.Application/Services/UserDataCollections.cs`), in the right deletion position (sources → entries and invoices → registrations → preferences and other data). `AccountDeletionService` iterates this list to delete the user's data, and the user document is deleted last. An entity with `UserId` that must intentionally be kept goes to `UserDataCollections.Exceptions` with a justification. `UserDataCollectionsTests` fails when an entity in `MoneyManager.Domain.Entities` with a `UserId` property is in neither list, and checks that each collection name matches the one used by `UnitOfWork`.
+
+  ```csharp
+  // MoneyManager.Application/Services/UserDataCollections.cs
+  Create<PatrimonyBucket>("patrimony_buckets", u => u.PatrimonyBuckets),
+  ```
+
 - **Optimistic concurrency**: `Repository<T>.UpdateAsync` checks a `version` field and increments it. If the document was updated concurrently, it throws `ConcurrencyException` (→ HTTP 409).
 
 - **Idempotent transaction creation**: `Transaction.ClientRequestId` allows the client to send a unique key per creation attempt. If the same key is seen again, the existing transaction is returned without creating a duplicate.
@@ -726,7 +781,7 @@ external integration, add its requirement to the matching lists. When reading a 
 
 - **Token blacklist for logout**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime.
 
-- **HttpClient from factory**: The Anthropic service uses `IHttpClientFactory.CreateClient("anthropic")` — never `new HttpClient()`.
+- **HttpClient from factory**: External integrations use `IHttpClientFactory.CreateClient("<name>")` — never `new HttpClient()`. The Anthropic SDK client is built by `AddAnthropicClient` on the factory's `"anthropic"` client.
 
 - **Process logging for multi-step operations**: `IProcessLogger` is injected into services that perform complex workflows (e.g., `TransactionService`, `AuthService`). Logs are structured JSON with elapsed-time steps.
 

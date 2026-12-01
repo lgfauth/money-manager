@@ -66,8 +66,9 @@ builder.Services.Configure<ImageNormalizationOptions>(builder.Configuration.GetS
 builder.Services.AddSingleton<IImageNormalizationService, SkiaImageNormalizationService>();
 builder.Services.AddSingleton<ISpreadsheetTextExtractor, MoneyManager.Infrastructure.Services.Spreadsheets.XlsxTextExtractor>();
 
-// Register receipt analysis service
-builder.Services.AddHttpClient("anthropic");
+// Leitura de comprovante pela IA (Anthropic): cliente do SDK registrado em um só ponto
+// (100 segundos, o tempo limite padrão do HttpClient)
+builder.Services.AddAnthropicClient(TimeSpan.FromSeconds(100));
 builder.Services.AddScoped<IReceiptAnalysisService, AnthropicReceiptAnalysisService>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)

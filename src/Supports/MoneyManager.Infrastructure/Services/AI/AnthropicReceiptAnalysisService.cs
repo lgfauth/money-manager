@@ -1,25 +1,14 @@
-using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using Microsoft.Extensions.Configuration;
+using Anthropic;
+using Anthropic.Exceptions;
+using Anthropic.Models.Messages;
 using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services;
-using MoneyManager.Infrastructure.Configuration;
 
 namespace MoneyManager.Infrastructure.Services.AI;
 
 public class AnthropicReceiptAnalysisService : IReceiptAnalysisService
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
-    private const string AnthropicApiUrl = "https://api.anthropic.com/v1/messages";
-    private const string AnthropicVersion = "2023-06-01";
-    private const string DefaultModel = "claude-haiku-5-5";
     private const int MaxTokens = 1024;
 
     private const string AnalysisPrompt = """
@@ -45,100 +34,79 @@ public class AnthropicReceiptAnalysisService : IReceiptAnalysisService
         - confidence reflects how clearly the receipt data was readable
         """;
 
-    private readonly HttpClient _httpClient;
-    private readonly string _apiKey;
-    private readonly string _model;
+    private readonly IAnthropicClient _client;
+    private readonly AnthropicSettings _settings;
 
-    public AnthropicReceiptAnalysisService(
-        IHttpClientFactory httpClientFactory,
-        IConfiguration configuration)
+    public AnthropicReceiptAnalysisService(IAnthropicClient client, AnthropicSettings settings)
     {
-        _httpClient = httpClientFactory.CreateClient("anthropic");
-        // Placeholder do appsettings ("${Anthropic__ApiKey}") = variável não definida no serviço
-        var apiKey = configuration["Anthropic:ApiKey"];
-        _apiKey = EnvironmentValidator.IsPlaceholder(apiKey) ? string.Empty : apiKey!;
-        _model = configuration["Anthropic:Model"] ?? DefaultModel;
+        _client = client;
+        _settings = settings;
     }
 
     public async Task<ReceiptAnalysisResultDto> AnalyzeAsync(string fileBase64, string mimeType)
     {
-        if (string.IsNullOrWhiteSpace(_apiKey))
+        if (!_settings.IsConfigured)
             throw new InvalidOperationException(
                 "Serviço de análise indisponível: chave de API não configurada. Defina a variável de ambiente 'Anthropic__ApiKey'.");
 
-        var requestBody = new
+        var parameters = new MessageCreateParams
         {
-            model = _model,
-            max_tokens = MaxTokens,
+            Model = _settings.Model,
+            MaxTokens = MaxTokens,
             // Haiku 5.5 pensa antes de responder por padrão (tokens cobrados); a extração não precisa disso
-            thinking = new { type = "disabled" },
-            messages = new[]
-            {
-                new
+            Thinking = new ThinkingConfigDisabled(),
+            Messages =
+            [
+                new UserMessageParam
                 {
-                    role = "user",
-                    content = new object[]
+                    Content = new List<ContentBlockParam>
                     {
-                        new
+                        new ImageBlockParam
                         {
-                            type = "image",
-                            source = new
-                            {
-                                type = "base64",
-                                media_type = mimeType,
-                                data = fileBase64
-                            }
+                            Source = new Base64ImageSource { Data = fileBase64, MediaType = mimeType }
                         },
-                        new
+                        // O modelo não sabe a data atual; sem ela, "use today" vira uma data inventada
+                        new TextBlockParam
                         {
-                            type = "text",
-                            // O modelo não sabe a data atual; sem ela, "use today" vira uma data inventada
-                            text = $"{AnalysisPrompt}\nToday's date is {DateOnly.FromDateTime(DateTime.UtcNow):yyyy-MM-dd}."
+                            Text = $"{AnalysisPrompt}\nToday's date is {DateOnly.FromDateTime(DateTime.UtcNow):yyyy-MM-dd}."
                         }
                     }
                 }
-            }
+            ]
         };
 
-        var json = JsonSerializer.Serialize(requestBody, JsonOptions);
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, AnthropicApiUrl);
-        request.Headers.Add("x-api-key", _apiKey);
-        request.Headers.Add("anthropic-version", AnthropicVersion);
-        request.Content = content;
-
-        HttpResponseMessage response;
+        Message message;
         try
         {
-            response = await _httpClient.SendAsync(request);
+            message = await _client.Messages.Create(parameters);
+        }
+        catch (AnthropicApiException ex)
+        {
+            // Só a mensagem curta da Anthropic, sem o corpo bruto da resposta
+            throw new InvalidOperationException(
+                $"Falha na extração do comprovante. Status: {ex.StatusCode}. Detalhes: {ex.ApiMessage}", ex);
+        }
+        catch (AnthropicInvalidDataException ex)
+        {
+            throw new InvalidOperationException("Falha ao processar a resposta do serviço de análise.", ex);
         }
         catch (Exception ex)
         {
+            // Rede, tempo esgotado ou falha de E/S antes da resposta
             throw new InvalidOperationException("Serviço de análise indisponível.", ex);
         }
 
-        if (!response.IsSuccessStatusCode)
-        {
-            var errorBody = await response.Content.ReadAsStringAsync();
-            throw new InvalidOperationException($"Falha na extração do comprovante. Status: {response.StatusCode}. Detalhes: {errorBody}");
-        }
-
-        var responseBody = await response.Content.ReadAsStringAsync();
-
-        // Extrair o texto da resposta da Anthropic. A resposta pode começar com blocos "thinking",
-        // então o texto é localizado pelo tipo do bloco, não pela posição.
+        // A resposta pode começar com blocos "thinking", então o texto é localizado pelo tipo do
+        // bloco, não pela posição.
         string extractedText;
         string? stopReason;
         try
         {
-            using var doc = JsonDocument.Parse(responseBody);
-            stopReason = doc.RootElement.TryGetProperty("stop_reason", out var sr) ? sr.GetString() : null;
-            extractedText = string.Concat(doc.RootElement
-                .GetProperty("content")
-                .EnumerateArray()
-                .Where(block => block.TryGetProperty("type", out var t) && t.GetString() == "text")
-                .Select(block => block.GetProperty("text").GetString()));
+            stopReason = message.StopReason?.Raw();
+            extractedText = string.Concat(message.Content
+                .Select(block => block.Value)
+                .OfType<TextBlock>()
+                .Select(block => block.Text));
         }
         catch (Exception ex)
         {

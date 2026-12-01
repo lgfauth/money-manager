@@ -74,6 +74,7 @@ projetos Next.js independentes, cada um consumindo apenas a sua respectiva API.
 | Documentação de API | Swashbuckle (Swagger) — habilitado apenas em `Development` |
 | Cache | `Microsoft.Extensions.Caching.Memory` |
 | Markdown (backoffice) | `Markdig` |
+| IA (Anthropic) | SDK oficial `Anthropic` 13.8 (no `MoneyManager.Infrastructure`; API versão `2026-10-21`). Cliente registrado em um só ponto, `AddAnthropicClient` (`Services/AI/AnthropicServiceCollectionExtensions.cs`), usado pela API Operacional (100 s) e pelo Worker (10 min), sobre o `HttpClient` nomeado `"anthropic"` do `IHttpClientFactory`, com a chave de `Anthropic:ApiKey` e sem novas tentativas automáticas |
 | Imagens (importação de fatura) | `SkiaSharp` + `SkiaSharp.NativeAssets.Linux.NoDependencies` 3.119 (no `MoneyManager.Infrastructure`; a biblioteca nativa de Linux vem no pacote, sem pacotes de sistema no Docker) |
 | Nullable / ImplicitUsings | Habilitados em todos os projetos |
 
@@ -140,8 +141,8 @@ Regras estruturais:
   `PremiumRequiredException`, `BankMcpKeyExpiredException`…) que o
   `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
-  Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`)
-  e a desvinculação de conexão bancária (`BankConnectionService`), além dos
+  Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
+  que apaga todas as coleções de `UserDataCollections`) e a desvinculação de conexão bancária (`BankConnectionService`), além dos
   arquivos temporários de importação de fatura (`CreditCardInvoiceImportFile`),
   apagados ao fim do processamento e expirados por TTL de 24 horas.
 - **User Isolation** — consultas de dados do usuário devem filtrar por `UserId`.
@@ -268,7 +269,21 @@ Destaques:
   a página oferece remover a chave (`DELETE /api/bank-connections/api-key`,
   recusado com 400 enquanto houver conexões) ou abrir a vinculação de contas.
 - **Assinaturas / pagamento** (`Subscriptions`) — cobrança via gateway EfiBank.
-- **Fluxo LGPD** (`AccountDeletion`) — exclusão completa dos dados do usuário.
+- **Fluxo LGPD** (`AccountDeletion`) — após conferir a senha, o `AccountDeletionService`
+  apaga fisicamente, por consulta filtrada por `userId`, os dados do usuário em todas as
+  coleções da lista única `UserDataCollections` (`Application/Services/UserDataCollections.cs`),
+  nesta ordem: origens (`bank_connections`, `recurring_transactions`,
+  `credit_card_invoice_import_files`, `credit_card_invoice_imports`), lançamentos e faturas
+  (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
+  `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
+  `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
+  `user_reports`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
+  exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
+  assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
+  `ExternalSubscriptionId`, isso fica registrado em log só com o ID do usuário. Ficam fora do
+  fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio.
+  O teste `UserDataCollectionsTests` falha quando uma entidade de `Domain/Entities` com `UserId`
+  não está na lista nem em `UserDataCollections.Exceptions` (com justificativa).
 - **ExceptionHandlingMiddleware** — erros padronizados no formato `ApiErrorResponse`
   (montado por `ApiErrorResponseFactory`).
 - **Relatórios** (`Reports`) — `GET /api/reports/overview` consolida contas e
@@ -333,6 +348,7 @@ Destaques:
 - Por job: confere o cartão (do usuário, não excluído e **não sincronizado pelo Open
   Finance** — `CreditCardImportEligibilityService`), lê os arquivos (ausentes → falha
   de arquivos expirados, sem chamar a IA), chama `IInvoiceDocumentAnalysisService`
+  (`AnthropicInvoiceDocumentAnalysisService`, pelo cliente do SDK de `AddAnthropicClient`, 10 min)
   com limite `JobTimeoutMinutes` (20, sempre menor que o tempo de job preso) e monta a
   revisão com `InvoiceImportReviewService`.
 - Conferência e releitura (`InvoiceImportReconciliation`): cada leitura é conferida —
@@ -433,7 +449,10 @@ Implementações concretas: `Data/` (`MongoContext`, `MongoSettings`, `Migration
 com `MigrationRunner` e migrations versionadas), `Repositories/`, `Security/`
 (`TokenService`), `Services/` (`AesEncryptionService`, `BankMcpClient`,
 `EfiBankPaymentGateway`, `AI/AnthropicReceiptAnalysisService`,
-`AI/AnthropicInvoiceDocumentAnalysisService`),
+`AI/AnthropicInvoiceDocumentAnalysisService`, `AI/AnthropicServiceCollectionExtensions` —
+`AddAnthropicClient(timeout)`, ponto único de registro do cliente do SDK da Anthropic
+(`IAnthropicClient`) e da configuração tratada `AnthropicSettings`: chave sem placeholder,
+modelo de `Anthropic:Model` com padrão `claude-haiku-5-5` e `IsConfigured`),
 `WorkerControl/` (`WorkerCommandQueueService`), `Observability/` e `Configuration/`
 (`EnvironmentValidator` e `EnvironmentRequirements`: verificação das variáveis de ambiente na
 subida das APIs e do Worker, refletida no `/health`).
@@ -517,7 +536,8 @@ automaticamente (veja a seção 9).
 - Garantir que o código compila e passa nos testes antes de entregar.
 - Ao alterar uma feature, atualizar os testes existentes e adicionar novos quando necessário.
 - **LGPD:** ao adicionar uma feature que persiste dados de usuário no banco,
-  incluí-la no fluxo de deleção de dados (`AccountDeletionService`).
+  incluir a coleção na lista única `UserDataCollections`, usada pelo fluxo de deleção
+  de dados (`AccountDeletionService`); o teste de cobertura falha se ela ficar de fora.
 
 > Referência complementar: `AGENTS.md` (fonte destas convenções),
 > `.github/copilot-instructions.md` e os guias em `docs/DOTNET-GUIDE.md` e
@@ -604,8 +624,8 @@ um segredo ou integração novo, inclua-o em `EnvironmentRequirements`.
 
 | Integração | Componente | Uso |
 |---|---|---|
-| **Anthropic (Claude)** | `AnthropicReceiptAnalysisService` | Análise de comprovantes por imagem → JSON estruturado (descrição, valor, data, categoria) |
-| **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, 429, 5xx/529) ou definitiva (chave ausente, recusa, `max_tokens`, JSON inválido). Registrado no Worker |
+| **Anthropic (Claude)** | `AnthropicReceiptAnalysisService` | Análise de comprovantes por imagem → JSON estruturado (descrição, valor, data, categoria). Chamada pelo SDK oficial (`IAnthropicClient` de `AddAnthropicClient`), resposta única, raciocínio desligado e `max_tokens` 1024. Erros viram `InvalidOperationException`: chave ausente, rede ou tempo esgotado → "indisponível"; status de erro da API → "Falha na extração do comprovante. Status: …" (o `ReceiptsController` responde 502 nos dois casos). Registrado na API Operacional |
+| **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming do SDK oficial (`IAnthropicClient.Messages.CreateStreaming`, sem novas tentativas automáticas; o fim da mensagem é conferido pelo evento `message_stop`) → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, tempo esgotado, 408, 429, 5xx/529, erro temporário no meio do streaming, evento ilegível ou streaming encerrado antes do fim) ou definitiva (chave ausente, recusa, `max_tokens`, demais 4xx e erros no meio do streaming, JSON inválido); quem decide repetir é o Worker. Registrado no Worker |
 | **Open Finance (Pluggy via MCP)** | `BankMcpClient` / `IBankMcpClient` | Sincronização de contas e transações bancárias |
 | **EfiBank** | `EfiBankPaymentGateway` / `IPaymentGateway` | Gateway de pagamento para assinaturas |
 | **AES** | `AesEncryptionService` / `IEncryptionService` | Criptografia de dados sensíveis (ex.: credenciais de conexão bancária) |

@@ -46,16 +46,17 @@ public class AccountDeletionService : IAccountDeletionService
 
         try
         {
-            // Exclui todos os dados do usuário com queries filtradas por userId (sem carregar tudo em memória)
-            await _unitOfWork.RecurringTransactions.DeleteManyByUserIdAsync(userId);
-            await _unitOfWork.Budgets.DeleteManyByUserIdAsync(userId);
-            await _unitOfWork.Transactions.DeleteManyByUserIdAsync(userId);
-            await _unitOfWork.Accounts.DeleteManyByUserIdAsync(userId);
-            await _unitOfWork.Categories.DeleteManyByUserIdAsync(userId);
-            // Importações de fatura: arquivos enviados e jobs (com itens de titulares e adicionais)
-            await _unitOfWork.CreditCardInvoiceImportFiles.DeleteManyByUserIdAsync(userId);
-            await _unitOfWork.CreditCardInvoiceImports.DeleteManyByUserIdAsync(userId);
+            await LogExternalSubscriptionAsync(userId);
 
+            // Exclui os dados do usuário em todas as coleções da lista única, na ordem definida,
+            // com queries filtradas por userId (sem carregar documentos em memória). Se uma etapa
+            // falhar, o usuário não é apagado e a exclusão pode ser repetida até concluir.
+            foreach (var collection in UserDataCollections.All)
+            {
+                await collection.DeleteByUserIdAsync(_unitOfWork, userId);
+            }
+
+            // O usuário é apagado por último, depois de todos os seus dados
             await _unitOfWork.Users.DeleteAsync(userId);
             await _unitOfWork.SaveChangesAsync();
 
@@ -65,6 +66,22 @@ public class AccountDeletionService : IAccountDeletionService
         {
             _logger.LogError(ex, "Erro ao deletar conta do usuário {UserId}", userId);
             throw new Exception("Erro ao deletar conta. Por favor, tente novamente.", ex);
+        }
+    }
+
+    /// <summary>
+    /// A exclusão apaga o registro da assinatura, mas não cancela a cobrança no provedor de
+    /// pagamento. Quando a assinatura tem identificador externo, registra isso em log (só com
+    /// o ID do usuário) para conferência manual.
+    /// </summary>
+    private async Task LogExternalSubscriptionAsync(string userId)
+    {
+        var subscription = await _unitOfWork.Subscriptions.GetByUserIdAsync(userId);
+        if (!string.IsNullOrWhiteSpace(subscription?.ExternalSubscriptionId))
+        {
+            _logger.LogWarning(
+                "Exclusão de conta: assinatura com identificador externo apagada sem cancelar a cobrança no provedor. UserId: {UserId}",
+                userId);
         }
     }
 }
