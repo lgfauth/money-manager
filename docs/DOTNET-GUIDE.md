@@ -668,7 +668,9 @@ never changes when a tool is added: `ToolRegistry` builds the catalog from every
 2. **Validator** in `Application/Validators/` (`<Tool>Validator`). Reuse the period rule with
    `Include(new AssistantPeriodArgumentsValidator())` (valid dates, end ≥ start, at most 24
    months) and use the limits in `AssistantToolLimits` (50 items, 10 table rows). Messages are in
-   Portuguese and go back to the model, which corrects the call.
+   Portuguese and go back to the model, which corrects the call. For a nested period (an object
+   such as `periodoA`), use `AssistantPeriodArgument` and prefix each message with the field name,
+   as `ComparePeriodsToolValidator` does.
 3. **Tool class** extending `AssistantTool<TArgs>`: `Name` (Portuguese, snake_case), `Description`
    (when to use it — it guides the model's choice), `InputSchemaJson` (closed object,
    `additionalProperties: false`), `DefaultStatusLabel`/`GetStatusLabel` (text shown while it
@@ -682,7 +684,11 @@ never changes when a tool is added: `ToolRegistry` builds the catalog from every
    - `display`: `AssistantDisplayBlock` table, at most `AssistantToolLimits.MaxDisplayRows` rows,
      money as invariant text (`AssistantToolFormat.Money`);
    - `source`: `AssistantDisplaySource` with the item count and the filters the `/transactions`
-     page reads from the URL.
+     page reads from the URL. Leave it `null` when the answer does not come from summed entries
+     (`saldo_contas`, `fatura_cartao`, `listar_categorias`).
+   Tools only read: never call a service method that writes as a side effect (e.g.
+   `ICreditCardInvoiceService.GetByCardAsync` opens the current invoice), read the repositories
+   instead.
 5. **Sums and grouping** use `AssistantLedger`, which applies the Reports page rules through
    `ReportEntryBuilder` (accrual by installment, no own-account transfers, no invoice payments,
    primary currency only) and ends periods today in Brasília, so the assistant returns the same

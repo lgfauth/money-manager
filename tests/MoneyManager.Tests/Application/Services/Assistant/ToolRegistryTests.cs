@@ -21,7 +21,11 @@ public class ToolRegistryTests
         [
             new SearchTransactionsTool(unitOfWork, Time, new SearchTransactionsToolValidator()),
             new CategorySummaryTool(unitOfWork, Time, new CategorySummaryToolValidator()),
-            new AccountBalancesTool(unitOfWork)
+            new AccountBalancesTool(unitOfWork),
+            new ComparePeriodsTool(unitOfWork, Time, new ComparePeriodsToolValidator()),
+            new CardInvoiceTool(unitOfWork, Time, new CardInvoiceToolValidator()),
+            new ListCategoriesTool(unitOfWork),
+            new DetectRecurrencesTool(unitOfWork, Time, new DetectRecurrencesToolValidator())
         ];
     }
 
@@ -45,7 +49,11 @@ public class ToolRegistryTests
 
         // Assert
         Assert.Equal(
-            new[] { "buscar_transacoes", "resumo_por_categoria", "saldo_contas" },
+            new[]
+            {
+                "buscar_transacoes", "comparar_periodos", "detectar_recorrencias", "fatura_cartao",
+                "listar_categorias", "resumo_por_categoria", "saldo_contas"
+            },
             definitions.Select(definition => definition.Name));
         Assert.All(definitions, definition => Assert.False(string.IsNullOrWhiteSpace(definition.Description)));
     }

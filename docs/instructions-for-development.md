@@ -527,8 +527,14 @@ de custo mensal, consentimento e liberação de pergunta presa) e `AssistantCale
 e mês no calendário de Brasília, em UTC). As ferramentas que o modelo chama seguem o
 contrato `IAssistantTool` (base `AssistantTool<TArgs>`, que valida os argumentos e devolve erro ao
 modelo em vez de lançar exceção) e são reunidas pelo `ToolRegistry`; ficam em `Tools/`:
-`buscar_transacoes` (`SearchTransactionsTool`), `resumo_por_categoria` (`CategorySummaryTool`) e
-`saldo_contas` (`AccountBalancesTool`). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`LlmRequest`/`LlmResponse`, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`: cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
+`buscar_transacoes` (`SearchTransactionsTool`), `resumo_por_categoria` (`CategorySummaryTool`),
+`saldo_contas` (`AccountBalancesTool`), `comparar_periodos` (`ComparePeriodsTool`: dois períodos com o
+cálculo de `resumo_por_categoria`, totais, diferença absoluta e percentual, no geral e por categoria),
+`fatura_cartao` (`CardInvoiceTool`: fatura aberta ou de um mês de cada cartão, por nome ou parte do
+nome, lida direto do repositório, sem criar fatura nem atualizar status), `listar_categorias`
+(`ListCategoriesTool`: categorias ativas com id e tipo) e `detectar_recorrencias`
+(`DetectRecurrencesTool`: lançamentos com a mesma descrição normalizada em todos os últimos N meses
+completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`LlmRequest`/`LlmResponse`, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`: cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
 próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.

@@ -83,6 +83,10 @@ builder.Services.AddSingleton<IAssistantCostCalculator, AssistantCostCalculator>
 builder.Services.AddScoped<IAssistantTool, SearchTransactionsTool>();
 builder.Services.AddScoped<IAssistantTool, CategorySummaryTool>();
 builder.Services.AddScoped<IAssistantTool, AccountBalancesTool>();
+builder.Services.AddScoped<IAssistantTool, ComparePeriodsTool>();
+builder.Services.AddScoped<IAssistantTool, CardInvoiceTool>();
+builder.Services.AddScoped<IAssistantTool, ListCategoriesTool>();
+builder.Services.AddScoped<IAssistantTool, DetectRecurrencesTool>();
 builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 
 // Loop do agente: cliente do SDK próprio, com novas tentativas só para o assistente; cada tentativa
