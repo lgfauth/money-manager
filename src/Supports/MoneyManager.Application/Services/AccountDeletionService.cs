@@ -22,13 +22,14 @@ public class AccountDeletionService : IAccountDeletionService
 
     public async Task<int> GetUserDataCountAsync(string userId)
     {
-        var accounts = await _unitOfWork.Accounts.GetByUserIdAsync(userId);
-        var categories = await _unitOfWork.Categories.GetByUserIdAsync(userId);
-        var transactions = await _unitOfWork.Transactions.GetByUserIdAsync(userId);
-        var budgets = await _unitOfWork.Budgets.GetByUserIdAsync(userId);
-        var recurring = await _unitOfWork.RecurringTransactions.GetByUserIdAsync(userId);
+        // Soma, contando no banco, os documentos do usuário em todas as coleções que a exclusão apaga
+        long total = 0;
+        foreach (var collection in UserDataCollections.All)
+        {
+            total += await collection.CountByUserIdAsync(_unitOfWork, userId);
+        }
 
-        return accounts.Count() + categories.Count() + transactions.Count() + budgets.Count() + recurring.Count();
+        return (int)Math.Min(total, int.MaxValue);
     }
 
     public async Task<bool> DeleteUserAccountAsync(string userId, string password)

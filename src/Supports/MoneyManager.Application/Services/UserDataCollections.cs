@@ -22,6 +22,9 @@ public abstract class UserDataCollection
 
     /// <summary>Apaga fisicamente todos os documentos do usuário na coleção.</summary>
     public abstract Task DeleteByUserIdAsync(IUnitOfWork unitOfWork, string userId);
+
+    /// <summary>Conta no banco os documentos do usuário na coleção, sem carregá-los.</summary>
+    public abstract Task<long> CountByUserIdAsync(IUnitOfWork unitOfWork, string userId);
 }
 
 /// <summary>
@@ -33,6 +36,7 @@ public sealed record UserDataExemption(Type EntityType, string Justification);
 /// Fonte única das coleções com dados de usuário. É usada pela exclusão de conta e deve
 /// receber toda coleção nova que guarde dados de usuário (o teste de cobertura falha se
 /// uma entidade com <c>UserId</c> ficar fora desta lista e de <see cref="Exceptions"/>).
+/// Também é a base da contagem mostrada antes da exclusão.
 /// </summary>
 public static class UserDataCollections
 {
@@ -91,5 +95,8 @@ public static class UserDataCollections
 
         public override Task DeleteByUserIdAsync(IUnitOfWork unitOfWork, string userId)
             => _repository(unitOfWork).DeleteManyByUserIdAsync(userId);
+
+        public override Task<long> CountByUserIdAsync(IUnitOfWork unitOfWork, string userId)
+            => _repository(unitOfWork).CountByUserIdAsync(userId);
     }
 }

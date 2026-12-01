@@ -76,4 +76,11 @@ public class Repository<T> : IRepository<T> where T : class
         var filter = Builders<T>.Filter.Eq("userId", userId);
         await Collection.DeleteManyAsync(filter);
     }
+
+    // Conta no banco os documentos do usuário, sem carregá-los em memória
+    public virtual async Task<long> CountByUserIdAsync(string userId)
+    {
+        var filter = Builders<T>.Filter.Eq("userId", userId);
+        return await Collection.CountDocumentsAsync(filter);
+    }
 }

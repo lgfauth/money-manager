@@ -282,6 +282,8 @@ Destaques:
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
   `ExternalSubscriptionId`, isso fica registrado em log só com o ID do usuário. Ficam fora do
   fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio.
+  A contagem mostrada antes da exclusão (`GET /api/accountdeletion/data-count`) soma, com
+  `CountByUserIdAsync` (contagem no banco, sem carregar documentos), todas as coleções da lista.
   O teste `UserDataCollectionsTests` falha quando uma entidade de `Domain/Entities` com `UserId`
   não está na lista nem em `UserDataCollections.Exceptions` (com justificativa).
 - **ExceptionHandlingMiddleware** — erros padronizados no formato `ApiErrorResponse`

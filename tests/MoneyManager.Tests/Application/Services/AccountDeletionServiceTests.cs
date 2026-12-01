@@ -116,37 +116,82 @@ public class AccountDeletionServiceTests
     // --- GetUserDataCountAsync ---
 
     [Fact]
-    public async Task GetUserDataCountAsync_ShouldReturnSumOfAllEntities()
+    public async Task GetUserDataCountAsync_ShouldReturnSumOfCountsOfAllCollections()
     {
-        // Arrange
-        _accountRepo.GetByUserIdAsync(UserId).Returns([new Account(), new Account()]);
-        _categoryRepo.GetByUserIdAsync(UserId).Returns([new Category()]);
-        _transactionRepo.GetByUserIdAsync(UserId).Returns([new Transaction(), new Transaction(), new Transaction()]);
-        _budgetRepo.GetByUserIdAsync(UserId).Returns([]);
-        _recurringRepo.GetByUserIdAsync(UserId).Returns([new RecurringTransaction()]);
+        // Arrange — valor diferente por coleção (1, 2, ..., 17)
+        long expected = 0;
+        for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
+        {
+            long count = i + 1;
+            expected += count;
+            ArrangeCount(_repositoriesInDeletionOrder[i].Repository, count);
+        }
 
         // Act
-        var count = await _service.GetUserDataCountAsync(UserId);
+        var total = await _service.GetUserDataCountAsync(UserId);
 
         // Assert
-        Assert.Equal(7, count);
+        Assert.Equal(17, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(expected, total);
+        Assert.Equal(153, total);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllCollectionNames))]
+    public async Task GetUserDataCountAsync_ShouldCountEachCollection(string collectionName)
+    {
+        // Arrange — só a coleção informada tem documentos
+        var repository = _repositoriesInDeletionOrder.Single(r => r.CollectionName == collectionName).Repository;
+        ArrangeCount(repository, 5);
+
+        // Act
+        var total = await _service.GetUserDataCountAsync(UserId);
+
+        // Assert
+        Assert.Equal(5, total);
     }
 
     [Fact]
     public async Task GetUserDataCountAsync_WhenNoData_ShouldReturnZero()
     {
-        // Arrange
-        _accountRepo.GetByUserIdAsync(UserId).Returns([]);
-        _categoryRepo.GetByUserIdAsync(UserId).Returns([]);
-        _transactionRepo.GetByUserIdAsync(UserId).Returns([]);
-        _budgetRepo.GetByUserIdAsync(UserId).Returns([]);
-        _recurringRepo.GetByUserIdAsync(UserId).Returns([]);
-
         // Act
-        var count = await _service.GetUserDataCountAsync(UserId);
+        var total = await _service.GetUserDataCountAsync(UserId);
 
         // Assert
-        Assert.Equal(0, count);
+        Assert.Equal(0, total);
+    }
+
+    [Fact]
+    public async Task GetUserDataCountAsync_ShouldNotLoadDocuments()
+    {
+        // Act
+        await _service.GetUserDataCountAsync(UserId);
+
+        // Assert — a contagem é feita no banco: nenhum GetByUserIdAsync é chamado
+        foreach (var (collectionName, repository) in _repositoriesInDeletionOrder)
+        {
+            Assert.True(
+                !repository.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IRepository<Account>.GetByUserIdAsync)),
+                $"A coleção {collectionName} não deveria carregar documentos.");
+            Assert.True(
+                repository.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IRepository<Account>.CountByUserIdAsync)) == 1,
+                $"A coleção {collectionName} deveria ser contada uma vez.");
+        }
+        await _userRepo.DidNotReceive().GetByUserIdAsync(Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task GetUserDataCountAsync_WhenTotalExceedsIntMaxValue_ShouldReturnIntMaxValue()
+    {
+        // Arrange
+        ArrangeCount(_transactionRepo, int.MaxValue);
+        ArrangeCount(_creditCardTransactionRepo, 10);
+
+        // Act
+        var total = await _service.GetUserDataCountAsync(UserId);
+
+        // Assert
+        Assert.Equal(int.MaxValue, total);
     }
 
     // --- DeleteUserAccountAsync ---
@@ -344,6 +389,16 @@ public class AccountDeletionServiceTests
 
         // Assert
         Assert.Equal(0, WarningLogCount());
+    }
+
+    private static void ArrangeCount(object repository, long count)
+    {
+        // Cada repositório implementa IRepository<T> para a sua entidade; a configuração é feita por reflexão
+        var repositoryInterface = repository.GetType().GetInterfaces()
+            .First(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRepository<>));
+        var countTask = (Task<long>)repositoryInterface.GetMethod(nameof(IRepository<Account>.CountByUserIdAsync))!
+            .Invoke(repository, [UserId])!;
+        countTask.Returns(Task.FromResult(count));
     }
 
     private void ArrangeExistingUser(string password = Password)

@@ -9,6 +9,9 @@
 ### 🗑️ Excluir a conta agora apaga todos os seus dados
 Ao excluir sua conta, o MoneyManager passa a apagar tudo o que guardava sobre você: além de contas, transações, categorias, orçamentos e recorrentes, também são apagados cartões de crédito, faturas e compras no cartão, bancos conectados, assinatura, configurações de saúde financeira, patrimônio, histórico mensal, preferências e relatos enviados. Antes, parte desses dados ficava guardada mesmo depois da exclusão.
 
+### 🔢 Contagem e aviso antes de excluir a conta mostram tudo
+O total de registros mostrado antes da exclusão passa a somar todos os dados que serão apagados, e não só contas, transações, categorias, orçamentos e recorrentes. O aviso da página de perfil também passa a listar tudo o que é excluído.
+
 ---
 
 # Versão 1.4.0-beta

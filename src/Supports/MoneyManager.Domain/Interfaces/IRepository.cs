@@ -8,6 +8,7 @@ public interface IRepository<T> where T : class
     Task<IEnumerable<T>> GetAllAsync();
     Task<IEnumerable<T>> GetByUserIdAsync(string userId);
     Task DeleteManyByUserIdAsync(string userId);
+    Task<long> CountByUserIdAsync(string userId);
     Task<T> AddAsync(T entity);
     Task<T> UpdateAsync(T entity);
     Task DeleteAsync(string id);

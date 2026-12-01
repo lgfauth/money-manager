@@ -408,9 +408,17 @@ export default function ProfilePage() {
                     Esta ação é IRREVERSÍVEL
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Todos os seus dados serão permanentemente excluídos, incluindo
-                    contas, transações, categorias, orçamentos e recorrentes.
+                    Todos os seus dados serão permanentemente excluídos, incluindo:
                   </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                    <li>contas, transações, categorias, orçamentos e recorrentes;</li>
+                    <li>cartões de crédito, faturas e compras no cartão;</li>
+                    <li>
+                      bancos conectados, assinatura, saúde financeira e
+                      patrimônio;
+                    </li>
+                    <li>preferências e relatos enviados.</li>
+                  </ul>
                 </div>
 
                 {dataCount.data && (
