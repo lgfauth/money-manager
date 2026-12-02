@@ -173,11 +173,11 @@ public class AssistantActionService : IAssistantActionService
 
     /// <summary>Monta o cartão de confirmação a partir da proposta gravada.</summary>
     public static AssistantPendingActionResponseDto Map(AssistantPendingAction action, DateTime nowUtc)
-        => Map(action.Id, action.MessageId, action.Type, action.Payload, action.ExpiresAt, action.GetEffectiveStatus(nowUtc), action.ResolvedAt);
+        => Map(action.Id, action.MessageId, action.Type, action.Payload, action.Items, action.ExpiresAt, action.GetEffectiveStatus(nowUtc), action.ResolvedAt);
 
     /// <summary>
     /// Monta o cartão a partir da cópia guardada na resposta. Sem a proposta (já apagada pelo índice
-    /// TTL por ter vencido pendente), o cartão aparece como expirado.
+    /// TTL por ter vencido pendente), o cartão aparece como expirado, com os itens da cópia.
     /// </summary>
     public static AssistantPendingActionResponseDto Map(
         AssistantActionProposal proposal,
@@ -185,7 +185,7 @@ public class AssistantActionService : IAssistantActionService
         AssistantPendingAction? action,
         DateTime nowUtc)
         => action is null
-            ? Map(proposal.ActionId, messageId, proposal.Type, proposal.Payload, proposal.ExpiresAt, AssistantPendingActionStatus.Expired, null)
+            ? Map(proposal.ActionId, messageId, proposal.Type, proposal.Payload, proposal.Items, proposal.ExpiresAt, AssistantPendingActionStatus.Expired, null)
             : Map(action, nowUtc);
 
     /// <summary>Cópia da proposta guardada na resposta do assistente.</summary>
@@ -194,6 +194,7 @@ public class AssistantActionService : IAssistantActionService
         ActionId = action.Id,
         Type = action.Type,
         Payload = action.Payload,
+        Items = [.. action.Items],
         ExpiresAt = action.ExpiresAt
     };
 
@@ -202,6 +203,7 @@ public class AssistantActionService : IAssistantActionService
         string messageId,
         AssistantPendingActionType type,
         AssistantRecategorizationPayload payload,
+        IReadOnlyCollection<AssistantRecategorizationItem> items,
         DateTime expiresAt,
         AssistantPendingActionStatus status,
         DateTime? resolvedAt) => new()
@@ -210,7 +212,8 @@ public class AssistantActionService : IAssistantActionService
         MessageId = messageId,
         Type = type.ToString(),
         Status = status.ToString(),
-        Source = payload.Source.ToString(),
+        // No lote os dados da transação estão nos itens; o Payload fica com o valor padrão
+        Source = type == AssistantPendingActionType.RecategorizeBatch ? string.Empty : payload.Source.ToString(),
         Description = payload.Description,
         Date = payload.Date,
         Amount = payload.Amount,
@@ -219,7 +222,23 @@ public class AssistantActionService : IAssistantActionService
         FromCategoryName = payload.FromCategoryName,
         ToCategoryName = payload.ToCategoryName,
         ExpiresAt = expiresAt,
-        ResolvedAt = resolvedAt
+        ResolvedAt = resolvedAt,
+        Items = items.Select(MapItem).ToList()
+    };
+
+    private static AssistantPendingActionItemResponseDto MapItem(AssistantRecategorizationItem item) => new()
+    {
+        TransactionId = item.Payload.TransactionId,
+        Source = item.Payload.Source.ToString(),
+        Description = item.Payload.Description,
+        Date = item.Payload.Date,
+        Amount = item.Payload.Amount,
+        Currency = item.Payload.Currency,
+        Installments = item.Payload.Installments,
+        FromCategoryName = item.Payload.FromCategoryName,
+        ToCategoryName = item.Payload.ToCategoryName,
+        Status = item.Status.ToString(),
+        FailureMessage = item.FailureMessage
     };
 
     /// <summary>Recusa a confirmação de proposta cancelada ou vencida; confirmada segue (idempotência).</summary>

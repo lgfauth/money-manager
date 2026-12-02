@@ -870,6 +870,7 @@ public class AssistantServiceTests
         Assert.Equal("Pending", pending.Action.Status);
         Assert.Equal("Transporte", pending.Action.FromCategoryName);
         Assert.Equal("Trabalho", pending.Action.ToCategoryName);
+        Assert.Empty(pending.Action.Items);
 
         // Assert: a resposta guarda a cópia do cartão para reabrir a conversa igual
         var proposal = Assert.Single(Answer.ActionProposals);
@@ -877,6 +878,65 @@ public class AssistantServiceTests
         Assert.Equal(action.ExpiresAt, proposal.ExpiresAt);
         Assert.Equal("UBER *TRIP", proposal.Payload.Description);
         Assert.Equal("Ok", result.Status);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenToolProposesBatch_ShouldSendItemsInPendingActionAndStoreThemInTheCopy()
+    {
+        // Arrange
+        var now = AssistantToolScenario.Time.GetUtcNow().UtcDateTime;
+        var action = new AssistantPendingAction
+        {
+            UserId = UserId,
+            Type = AssistantPendingActionType.RecategorizeBatch,
+            Items =
+            [
+                new AssistantRecategorizationItem
+                {
+                    Payload = new AssistantRecategorizationPayload
+                    {
+                        Source = AssistantTransactionSource.Account,
+                        TransactionId = "64b7f0c2a1b2c3d4e5f60799",
+                        Description = "UBER *TRIP",
+                        FromCategoryName = "Sem categoria",
+                        ToCategoryName = "Transporte"
+                    }
+                },
+                new AssistantRecategorizationItem
+                {
+                    Payload = new AssistantRecategorizationPayload
+                    {
+                        Source = AssistantTransactionSource.Card,
+                        TransactionId = "64b7f0c2a1b2c3d4e5f60798",
+                        Description = "Geladeira",
+                        Installments = 3,
+                        FromCategoryName = "Sem categoria",
+                        ToCategoryName = "Casa"
+                    }
+                }
+            ],
+            ExpiresAt = now.AddMinutes(10)
+        };
+        _llm.Enqueue(ToolUse(("toolu_1", "propor_recategorizacoes", new { grupos = Array.Empty<object>() })));
+        _llm.Enqueue(Text("Preparei as mudanças; confirme no cartão."));
+        _tools.ExecuteAsync("propor_recategorizacoes", Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(new AssistantToolResult { ModelContent = "{}", Summary = "lote", PendingAction = action });
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert: o evento leva o lote com os itens
+        var pending = Assert.Single(result.Events.OfType<AssistantPendingActionEvent>());
+        Assert.Equal("RecategorizeBatch", pending.Action.Type);
+        Assert.Equal(["UBER *TRIP", "Geladeira"], pending.Action.Items.Select(item => item.Description));
+        Assert.Equal("Card", pending.Action.Items[1].Source);
+        Assert.Equal(3, pending.Action.Items[1].Installments);
+        Assert.All(pending.Action.Items, item => Assert.Equal("Pending", item.Status));
+
+        // Assert: a cópia na resposta guarda os itens para reabrir a conversa
+        var proposal = Assert.Single(Answer.ActionProposals);
+        Assert.Equal(AssistantPendingActionType.RecategorizeBatch, proposal.Type);
+        Assert.Equal(2, proposal.Items.Count);
     }
 
     [Fact]

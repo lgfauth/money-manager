@@ -695,16 +695,23 @@ cálculo de `resumo_por_categoria`, totais, diferença absoluta e percentual, no
 nome, lida direto do repositório, sem criar fatura nem atualizar status), `listar_categorias`
 (`ListCategoriesTool`: categorias ativas com id e tipo), `detectar_recorrencias`
 (`DetectRecurrencesTool`: lançamentos com a mesma descrição normalizada em todos os últimos N meses
-completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora) e a única
-ferramenta de escrita, `propor_recategorizacao` (`ProposeRecategorizationTool`: recebe o id da
+completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora) e a
+ferramenta de escrita registrada, `propor_recategorizacao` (`ProposeRecategorizationTool`: recebe o id da
 transação, devolvido por `buscar_transacoes`, e o da categoria, devolvido por `listar_categorias`;
 confere dono, compatibilidade e se a transação pode ser editada, pelas regras de
 `AssistantRecategorization`, e grava só a proposta pendente, sem tocar na transação). Uma
 resposta propõe no máximo `Assistant:MaxRecategorizationsPerAnswer` transações (padrão 25),
 controladas pelo `AssistantProposalBudget` que o loop cria a cada pergunta e entrega às ferramentas
 no `ToolContext`: só a proposta criada consome o teto, e, depois dele, a ferramenta responde
-`not_allowed` pedindo ao modelo que avise o usuário quantas transações ficaram de fora. A
-confirmação e o cancelamento ficam em `AssistantActionService`. O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
+`not_allowed` pedindo ao modelo que avise o usuário quantas transações ficaram de fora.
+`propor_recategorizacoes` (`ProposeRecategorizationsTool`, especificação 010) propõe várias de uma
+vez: recebe grupos (`novaCategoriaId` + `transacaoIds`, no máximo 50 transações), confere cada
+transação pelas mesmas regras, deixa as inválidas fora do lote com o motivo devolvido ao modelo,
+inclui só as que cabem no teto da resposta (o resto é informado ao modelo para o aviso) e grava
+uma única proposta `RecategorizeBatch`. Ela **ainda não é registrada** na API Operacional: só fica
+disponível ao modelo quando o cartão de lote existir no Web. A confirmação e o cancelamento ficam
+em `AssistantActionService`; o DTO da proposta (`AssistantPendingActionResponseDto`) traz os itens
+do lote em `Items`, vazio na proposta individual. O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
 próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.
@@ -759,7 +766,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `UserReport` | Relato/feedback do usuário |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
 | `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, cópia dos cartões de confirmação (`ActionProposals`), modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
-| `AssistantPendingAction` | Alteração proposta pelo assistente (hoje só recategorização): resposta e conversa de origem, antes e depois (`AssistantRecategorizationPayload`, com cópia da descrição, data, valor e parcelas), situação (`Pending`, `Confirmed`, `Cancelled`; `Expired` é calculado), prazo `ExpiresAt` de 10 minutos e data da decisão — coleção `assistant_pending_actions`, com índice `userId + status` e TTL parcial (`expiresAt_pending_ttl`) que apaga só a proposta vencida ainda pendente. A resposta guarda a cópia do cartão em `AssistantMessage.ActionProposals` |
+| `AssistantPendingAction` | Alteração proposta pelo assistente (recategorização de uma transação, `Recategorize`, ou em lote, `RecategorizeBatch`): resposta e conversa de origem, antes e depois (`AssistantRecategorizationPayload`, com cópia da descrição, data, valor e parcelas; no lote, um `AssistantRecategorizationItem` por transação em `Items`, cada um com o seu payload, situação `AssistantRecategorizationItemStatus` — `Pending`, `Applied`, `Failed`, `NotSelected` — e mensagem de falha), situação (`Pending`, `Confirmed`, `Cancelled`; `Expired` é calculado), prazo `ExpiresAt` de 10 minutos e data da decisão — coleção `assistant_pending_actions`, com índice `userId + status` e TTL parcial (`expiresAt_pending_ttl`) que apaga só a proposta vencida ainda pendente. A resposta guarda a cópia do cartão em `AssistantMessage.ActionProposals` |
 | `AssistantPrompt` | Versão do system prompt do assistente (uma única ativa; global, sem usuário) — coleção `assistant_prompts` |
 | `AssistantSettings` | Documento único (`_id = "global"`) com liga/desliga, modelo, cota diária, teto de custo mensal e limiar de alerta de erro, editado pelo operador (global, sem usuário) — coleção `assistant_settings` |
 
@@ -769,7 +776,8 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `OnboardingStrategy`, `InvoiceImportStatus`, `InvoiceImportSourceType`,
 `InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`,
 `AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
-`AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantTransactionSource`.
+`AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantRecategorizationItemStatus`,
+`AssistantTransactionSource`.
 
 ---
 

@@ -159,6 +159,84 @@ public class AssistantConversationServiceTests
     }
 
     [Fact]
+    public async Task GetMessagesAsync_WithBatchProposals_ShouldShowItemsWithTheirStatus()
+    {
+        // Arrange: um lote confirmado em parte (ainda no banco) e um lote apagado pelo TTL
+        var nowUtc = Now.UtcDateTime;
+        static AssistantRecategorizationItem Item(string transactionId, string description) => new()
+        {
+            Payload = new AssistantRecategorizationPayload
+            {
+                Source = AssistantTransactionSource.Account,
+                TransactionId = transactionId,
+                Description = description,
+                Amount = 27.40m,
+                FromCategoryName = "Sem categoria",
+                ToCategoryName = "Transporte"
+            }
+        };
+        const string confirmedId = "64b7f0c2a1b2c3d4e5f60740";
+        const string purgedId = "64b7f0c2a1b2c3d4e5f60741";
+        _answer.ActionProposals =
+        [
+            new AssistantActionProposal
+            {
+                ActionId = confirmedId, Type = AssistantPendingActionType.RecategorizeBatch, ExpiresAt = nowUtc.AddMinutes(-30),
+                Items = [Item("64b7f0c2a1b2c3d4e5f60750", "UBER *TRIP"), Item("64b7f0c2a1b2c3d4e5f60751", "METRO SP")]
+            },
+            new AssistantActionProposal
+            {
+                ActionId = purgedId, Type = AssistantPendingActionType.RecategorizeBatch, ExpiresAt = nowUtc.AddMinutes(-30),
+                Items = [Item("64b7f0c2a1b2c3d4e5f60752", "99 POP")]
+            }
+        ];
+        _messages.GetRecentByConversationAsync(UserId, ConversationId, AssistantConversationService.MaxHistoryMessages).Returns([_answer]);
+
+        var applied = Item("64b7f0c2a1b2c3d4e5f60750", "UBER *TRIP");
+        applied.Status = AssistantRecategorizationItemStatus.Applied;
+        var failed = Item("64b7f0c2a1b2c3d4e5f60751", "METRO SP");
+        failed.Status = AssistantRecategorizationItemStatus.Failed;
+        failed.FailureMessage = "A categoria da transação mudou depois da proposta.";
+        var actions = Substitute.For<IAssistantPendingActionRepository>();
+        actions.GetByIdsAsync(UserId, Arg.Any<IReadOnlyCollection<string>>())
+            .Returns(
+            [
+                new AssistantPendingAction
+                {
+                    Id = confirmedId, UserId = UserId, MessageId = AnswerId, Type = AssistantPendingActionType.RecategorizeBatch,
+                    Status = AssistantPendingActionStatus.Confirmed, ResolvedAt = nowUtc.AddMinutes(-35),
+                    ExpiresAt = nowUtc.AddMinutes(-30), Items = [applied, failed]
+                }
+            ]);
+        _unitOfWork.AssistantPendingActions.Returns(actions);
+
+        // Act
+        var history = await CreateService().GetMessagesAsync(UserId, ConversationId);
+
+        // Assert: o lote do banco traz a situação de cada item
+        var cards = Assert.Single(history.Messages).PendingActions;
+        Assert.Collection(cards,
+            card =>
+            {
+                Assert.Equal("RecategorizeBatch", card.Type);
+                Assert.Equal("Confirmed", card.Status);
+                Assert.Equal(string.Empty, card.Source);
+                Assert.Equal(["Applied", "Failed"], card.Items.Select(item => item.Status));
+                Assert.Equal("A categoria da transação mudou depois da proposta.", card.Items[1].FailureMessage);
+                Assert.Equal("METRO SP", card.Items[1].Description);
+            },
+            card =>
+            {
+                // Apagado pelo TTL: expirado, com os itens da cópia guardada na resposta
+                Assert.Equal("Expired", card.Status);
+                var item = Assert.Single(card.Items);
+                Assert.Equal("99 POP", item.Description);
+                Assert.Equal("64b7f0c2a1b2c3d4e5f60752", item.TransactionId);
+                Assert.Equal("Pending", item.Status);
+            });
+    }
+
+    [Fact]
     public async Task GetMessagesAsync_WithoutProposals_ShouldNotQueryPendingActions()
     {
         // Arrange

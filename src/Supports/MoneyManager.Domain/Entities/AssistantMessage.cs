@@ -218,6 +218,10 @@ public class AssistantActionProposal
     [BsonElement("payload")]
     public AssistantRecategorizationPayload Payload { get; set; } = new();
 
+    /// <summary>Itens do lote no momento da proposta; vazia na proposta individual.</summary>
+    [BsonElement("items")]
+    public List<AssistantRecategorizationItem> Items { get; set; } = [];
+
     [BsonElement("expiresAt")]
     public DateTime ExpiresAt { get; set; }
 }

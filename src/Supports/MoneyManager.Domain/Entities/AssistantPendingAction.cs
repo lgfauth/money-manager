@@ -31,9 +31,19 @@ public class AssistantPendingAction
     [BsonRepresentation(BsonType.String)]
     public AssistantPendingActionType Type { get; set; } = AssistantPendingActionType.Recategorize;
 
-    /// <summary>O antes e o depois da alteração.</summary>
+    /// <summary>
+    /// O antes e o depois da alteração de <see cref="AssistantPendingActionType.Recategorize"/>. No
+    /// lote fica com o valor padrão e não é lido: os dados estão em <see cref="Items"/>.
+    /// </summary>
     [BsonElement("payload")]
     public AssistantRecategorizationPayload Payload { get; set; } = new();
+
+    /// <summary>
+    /// Transações de <see cref="AssistantPendingActionType.RecategorizeBatch"/>, cada uma com o antes,
+    /// o depois e a sua situação; vazia na proposta individual.
+    /// </summary>
+    [BsonElement("items")]
+    public List<AssistantRecategorizationItem> Items { get; set; } = [];
 
     /// <summary>
     /// <see cref="AssistantPendingActionStatus.Pending"/>, <see cref="AssistantPendingActionStatus.Confirmed"/>
@@ -62,6 +72,22 @@ public class AssistantPendingAction
         => Status == AssistantPendingActionStatus.Pending && nowUtc >= ExpiresAt
             ? AssistantPendingActionStatus.Expired
             : Status;
+}
+
+/// <summary>Uma transação de uma recategorização em lote.</summary>
+public class AssistantRecategorizationItem
+{
+    /// <summary>O antes e o depois desta transação, copiados no momento da proposta.</summary>
+    [BsonElement("payload")]
+    public AssistantRecategorizationPayload Payload { get; set; } = new();
+
+    [BsonElement("status")]
+    [BsonRepresentation(BsonType.String)]
+    public AssistantRecategorizationItemStatus Status { get; set; } = AssistantRecategorizationItemStatus.Pending;
+
+    /// <summary>Motivo de a transação não ter sido alterada, quando <see cref="Status"/> é <c>Failed</c>.</summary>
+    [BsonElement("failureMessage")]
+    public string? FailureMessage { get; set; }
 }
 
 /// <summary>
