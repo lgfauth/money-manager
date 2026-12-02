@@ -23,4 +23,14 @@ public interface IAssistantConversationRepository : IRepository<AssistantConvers
 
     /// <summary>Soma <paramref name="addedMessages"/> à contagem e atualiza a data da última mensagem.</summary>
     Task RecordMessagesAsync(string conversationId, int addedMessages, DateTime lastMessageAtUtc);
+
+    /// <summary>
+    /// Ids de até <paramref name="limit"/> conversas (inclusive excluídas) cuja última mensagem é
+    /// anterior a <paramref name="cutoffUtc"/>, das mais antigas para as mais recentes. Usado pela
+    /// retenção.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetIdsInactiveBeforeAsync(DateTime cutoffUtc, int limit);
+
+    /// <summary>Apaga fisicamente as conversas com estes ids e devolve quantas foram apagadas.</summary>
+    Task<long> DeleteManyByIdsAsync(IReadOnlyCollection<string> ids);
 }

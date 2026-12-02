@@ -39,6 +39,17 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         services
+            .AddOptions<AssistantRetentionScheduleOptions>()
+            .Bind(configuration.GetSection(AssistantRetentionScheduleOptions.SectionName))
+            // Prazo fora da faixa apagaria conversas recentes: o Worker nem sobe
+            .Validate(
+                o => o.RetentionMonths is >= AssistantRetentionScheduleOptions.MinRetentionMonths
+                    and <= AssistantRetentionScheduleOptions.MaxRetentionMonths,
+                $"{AssistantRetentionScheduleOptions.SectionName}:RetentionMonths deve ficar entre " +
+                $"{AssistantRetentionScheduleOptions.MinRetentionMonths} e {AssistantRetentionScheduleOptions.MaxRetentionMonths}.")
+            .ValidateOnStart();
+
+        services
             .AddOptions<BankSyncOptions>()
             .Bind(configuration.GetSection(BankSyncOptions.SectionName))
             .ValidateOnStart();
@@ -59,6 +70,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SubscriptionExpirationProcessor>();
         services.AddScoped<BankSyncProcessor>();
         services.AddScoped<InvoiceImportProcessor>();
+        services.AddScoped<AssistantRetentionProcessor>();
 
         services.AddHostedService<ScheduledTransactionWorker>();
         services.AddHostedService<CreditCardInvoiceWorker>();
@@ -66,6 +78,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<SubscriptionExpirationWorker>();
         services.AddHostedService<BankSyncWorker>();
         services.AddHostedService<InvoiceImportWorker>();
+        services.AddHostedService<AssistantRetentionWorker>();
 
         return services;
     }

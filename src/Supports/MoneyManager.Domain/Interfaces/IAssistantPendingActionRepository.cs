@@ -9,6 +9,9 @@ public interface IAssistantPendingActionRepository : IRepository<AssistantPendin
     /// <summary>Propostas do usuário com estes ids; ids de outro usuário ou inexistentes ficam de fora.</summary>
     Task<IReadOnlyList<AssistantPendingAction>> GetByIdsAsync(string userId, IReadOnlyCollection<string> ids);
 
+    /// <summary>Apaga fisicamente as propostas destas conversas e devolve quantas foram apagadas (retenção).</summary>
+    Task<long> DeleteByConversationIdsAsync(IReadOnlyCollection<string> conversationIds);
+
     /// <summary>
     /// Muda a proposta de <paramref name="from"/> para <paramref name="to"/> numa única operação
     /// atômica, só se ela for do usuário, estiver em <paramref name="from"/> e, quando

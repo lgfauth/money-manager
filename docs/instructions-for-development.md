@@ -410,7 +410,9 @@ Destaques:
 - **Fila de comandos de worker** (`WorkerCommandQueueService`) — enfileira
   `run-now`/`pause`/`resume` para os workers via MongoDB (`AdminJobsController`:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
-  `InvoiceImportWorker`).
+  `InvoiceImportWorker`, `AssistantRetentionWorker`). A tela de jobs lista os jobs do catálogo
+  `JobCatalog` do `AdminObservabilityController` (`ScheduledTransactionWorker`,
+  `CreditCardInvoiceWorker` e `AssistantRetentionWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
 - **Limpeza de dados órfãos** (`AdminMaintenanceController` →
   `OrphanUserDataCleanupService`, na Application) — órfão é o documento de uma coleção de
@@ -500,6 +502,7 @@ sobre Application + Infrastructure. Cada worker tem um par
 | `FinancialHealthSnapshotWorker` | `FinancialHealthSnapshot` | Gera snapshots mensais dos baldes de patrimônio (reserva/FIRE) |
 | `BankSyncWorker` | `BankSync` | Sincroniza transações das conexões bancárias (Open Finance) |
 | `SubscriptionExpirationWorker` | `SubscriptionExpiration` | Expira assinaturas vencidas |
+| `AssistantRetentionWorker` | `AssistantRetention` | Apaga, uma vez por dia (04:00 de Brasília), as conversas do assistente sem mensagem há mais que `AssistantRetentionSchedule:RetentionMonths` meses (padrão 12) |
 | `InvoiceImportWorker` | `InvoiceImport` | Processa a fila de importações de fatura de cartão por IA (`InvoiceImportProcessor` → `InvoiceImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 
 Destaques:
@@ -509,6 +512,18 @@ Destaques:
   imediata fora do horário agendado.
 - Execuções registradas via `IProcessLogger` na coleção `worker_process_logs`.
 - **`ITimeProvider`** (`SystemTimeProvider`) para testes sem depender de `DateTime.Now`.
+
+**Retenção das conversas do assistente** (`AssistantRetentionWorker`, opções na seção
+`AssistantRetentionSchedule`: horário, fuso e `RetentionMonths`, de 1 a 120, validado na subida):
+
+- `AssistantRetentionProcessor` calcula o corte (agora menos `RetentionMonths` meses) e chama
+  `IAssistantRetentionService` (Application), que apaga fisicamente, em lotes de 200, as conversas
+  (inclusive as excluídas pelo usuário) cuja **última mensagem** é anterior ao corte, junto com as
+  mensagens e as propostas (`assistant_pending_actions`) delas. Conversa com mensagem recente fica
+  inteira, mesmo com mensagens antigas. Em cada lote, propostas e mensagens saem antes da conversa,
+  então uma execução interrompida é concluída na seguinte.
+- O registro em `worker_process_logs` leva só o prazo, o corte e as contagens.
+- Aceita `run-now`, `pause` e `resume` pelo Backoffice, como os demais.
 
 **Importação de fatura de cartão** (`InvoiceImportWorker`, opções na seção `InvoiceImport`):
 
@@ -879,7 +894,7 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `AdminCors__AllowedOrigins__*`).
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
-- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `Efi__*`
+- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
   tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
   `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa

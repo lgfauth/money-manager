@@ -244,6 +244,13 @@ InvoiceImport__DefaultModelReads=3        # leituras com o modelo padrão enquan
 InvoiceImport__FallbackModel=claude-sonnet-5-5  # modelo da leitura de contingência (depois das leituras acima)
 ```
 
+**Retenção das conversas do assistente (`AssistantRetentionWorker`) — opções opcionais** (padrões em `appsettings.json`):
+
+```bash
+AssistantRetentionSchedule__RetentionMonths=12  # conversas sem mensagem há mais meses que isso são apagadas (1 a 120; fora da faixa o Worker não sobe)
+AssistantRetentionSchedule__Hour=4              # horário diário da execução (fuso de TimeZoneId)
+```
+
 ---
 
 ## 🛡️ Backoffice (API + Portal Admin)

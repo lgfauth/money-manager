@@ -364,6 +364,10 @@ public class MongoContext
                 .Ascending(c => c.UserId)
                 .Descending(c => c.LastMessageAt)
         ));
+        // Retenção: conversas sem mensagem desde o prazo, de qualquer usuário
+        await conversations.Indexes.CreateOneAsync(new CreateIndexModel<AssistantConversation>(
+            Builders<AssistantConversation>.IndexKeys.Ascending(c => c.LastMessageAt)
+        ));
 
         var messages = _database.GetCollection<AssistantMessage>(AssistantMessageRepository.CollectionName);
         // Histórico de uma conversa
@@ -409,6 +413,10 @@ public class MongoContext
             Builders<AssistantPendingAction>.IndexKeys
                 .Ascending(a => a.UserId)
                 .Ascending(a => a.Status)
+        ));
+        // Retenção: propostas das conversas apagadas
+        await pendingActions.Indexes.CreateOneAsync(new CreateIndexModel<AssistantPendingAction>(
+            Builders<AssistantPendingAction>.IndexKeys.Ascending(a => a.ConversationId)
         ));
         await pendingActions.Indexes.CreateOneAsync(BuildAssistantPendingActionsTtlIndex());
     }

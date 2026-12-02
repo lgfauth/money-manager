@@ -204,4 +204,14 @@ public class AssistantMessageRepository : Repository<AssistantMessage>, IAssista
                 .Set(m => m.Feedback, feedback)
                 .Set(m => m.UpdatedAt, feedback.UpdatedAt));
     }
+
+    public async Task<long> DeleteByConversationIdsAsync(IReadOnlyCollection<string> conversationIds)
+    {
+        if (conversationIds.Count == 0)
+            return 0;
+
+        // Usa o índice conversationId + createdAt
+        var result = await Collection.DeleteManyAsync(Builders<AssistantMessage>.Filter.In(m => m.ConversationId, conversationIds));
+        return result.DeletedCount;
+    }
 }

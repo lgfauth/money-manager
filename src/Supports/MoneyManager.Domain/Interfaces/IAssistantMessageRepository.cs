@@ -42,6 +42,9 @@ public interface IAssistantMessageRepository : IRepository<AssistantMessage>
     /// </summary>
     Task<long> ReleaseStaleQuestionsAsync(string userId, DateTime startedBeforeUtc, string errorCode, DateTime nowUtc);
 
+    /// <summary>Apaga fisicamente as mensagens destas conversas e devolve quantas foram apagadas (retenção).</summary>
+    Task<long> DeleteByConversationIdsAsync(IReadOnlyCollection<string> conversationIds);
+
     /// <summary>Grava (ou substitui) a avaliação de uma mensagem do usuário, sem tocar nos demais campos.</summary>
     Task SetFeedbackAsync(string messageId, string userId, AssistantFeedback feedback);
 

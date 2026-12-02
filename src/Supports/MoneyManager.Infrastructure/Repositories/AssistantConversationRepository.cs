@@ -64,4 +64,27 @@ public class AssistantConversationRepository : Repository<AssistantConversation>
     private static FilterDefinition<AssistantConversation> ActiveOfUser(string userId)
         => Builders<AssistantConversation>.Filter.Eq(c => c.UserId, userId)
            & Builders<AssistantConversation>.Filter.Eq(c => c.IsDeleted, false);
+
+    public async Task<IReadOnlyList<string>> GetIdsInactiveBeforeAsync(DateTime cutoffUtc, int limit)
+    {
+        if (limit <= 0)
+            return [];
+
+        // Usa o índice lastMessageAt; inclui as excluídas (soft delete), que também saem na retenção
+        return await Collection
+            .Find(Builders<AssistantConversation>.Filter.Lt(c => c.LastMessageAt, cutoffUtc))
+            .SortBy(c => c.LastMessageAt)
+            .Limit(limit)
+            .Project(c => c.Id)
+            .ToListAsync();
+    }
+
+    public async Task<long> DeleteManyByIdsAsync(IReadOnlyCollection<string> ids)
+    {
+        if (ids.Count == 0)
+            return 0;
+
+        var result = await Collection.DeleteManyAsync(Builders<AssistantConversation>.Filter.In(c => c.Id, ids));
+        return result.DeletedCount;
+    }
 }

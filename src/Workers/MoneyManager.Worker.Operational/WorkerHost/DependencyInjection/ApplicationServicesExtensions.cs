@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Data;
 using MoneyManager.Infrastructure.Observability;
@@ -50,6 +51,9 @@ internal static class ApplicationServicesExtensions
         services.AddScoped<ICreditCardImportEligibilityService, CreditCardImportEligibilityService>();
         services.AddScoped<IInvoiceImportReviewService, InvoiceImportReviewService>();
         services.AddScoped<IInvoiceImportProcessingService, InvoiceImportProcessingService>();
+
+        // Retenção das conversas do assistente (AssistantRetentionWorker)
+        services.AddScoped<IAssistantRetentionService, AssistantRetentionService>();
 
         return services;
     }

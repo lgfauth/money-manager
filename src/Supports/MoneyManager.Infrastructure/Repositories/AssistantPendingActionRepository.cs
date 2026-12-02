@@ -56,4 +56,15 @@ public class AssistantPendingActionRepository : Repository<AssistantPendingActio
         var result = await Collection.UpdateOneAsync(Builders<AssistantPendingAction>.Filter.And(filters), update);
         return result.ModifiedCount > 0;
     }
+
+    public async Task<long> DeleteByConversationIdsAsync(IReadOnlyCollection<string> conversationIds)
+    {
+        if (conversationIds.Count == 0)
+            return 0;
+
+        // Usa o índice conversationId
+        var result = await Collection.DeleteManyAsync(
+            Builders<AssistantPendingAction>.Filter.In(a => a.ConversationId, conversationIds));
+        return result.DeletedCount;
+    }
 }

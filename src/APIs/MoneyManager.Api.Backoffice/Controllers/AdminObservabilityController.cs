@@ -14,7 +14,8 @@ public sealed class AdminObservabilityController : ControllerBase
     private static readonly (string JobName, string ProcessName)[] JobCatalog =
     [
         ("ScheduledTransactionWorker", "RecurringTransactions"),
-        ("CreditCardInvoiceWorker", "CreditCardInvoiceStatus")
+        ("CreditCardInvoiceWorker", "CreditCardInvoiceStatus"),
+        ("AssistantRetentionWorker", "AssistantRetention")
     ];
 
     private readonly MongoContext _mongoContext;
