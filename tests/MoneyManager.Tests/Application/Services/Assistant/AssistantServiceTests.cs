@@ -38,7 +38,7 @@ public class AssistantServiceTests
         MaxIterations = 6,
         TimeoutSeconds = 30,
         HistoryMessages = 4,
-        MaxOutputTokens = 1024,
+        MaxOutputTokens = 5000,
         Pricing =
         {
             [Model] = new AssistantModelPricing
@@ -203,7 +203,7 @@ public class AssistantServiceTests
         Assert.Contains(AssistantService.OutOfDomainMarker, request.SystemContext);
         // Conversa nova: sem o aviso de histórico
         Assert.DoesNotContain("aparecem só com o texto final", request.SystemContext);
-        Assert.Equal(1024, request.MaxOutputTokens);
+        Assert.Equal(5000, request.MaxOutputTokens);
         Assert.Same(SearchDefinition, Assert.Single(request.Tools));
         Assert.Equal("Quanto gastei em outubro?", Assert.IsType<LlmTextBlock>(Assert.Single(Assert.Single(request.Messages).Content)).Text);
     }

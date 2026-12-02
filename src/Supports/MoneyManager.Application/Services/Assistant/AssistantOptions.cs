@@ -22,7 +22,7 @@ public class AssistantOptions
     public int HistoryMessages { get; set; } = 10;
 
     /// <summary>Teto de tokens de saída por chamada ao modelo.</summary>
-    public int MaxOutputTokens { get; set; } = 1024;
+    public int MaxOutputTokens { get; set; } = 5000;
 
     /// <summary>Tamanho máximo da pergunta, em caracteres.</summary>
     public int MaxQuestionLength { get; set; } = 500;

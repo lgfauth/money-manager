@@ -223,7 +223,8 @@ Destaques:
   (`{ version }`, validado por `AssistantConsentValidator`) registra o aceite em `UserSettings`
   (`400` se a versão não for a atual). As duas exigem premium. O loop chama o modelo, executa as ferramentas pedidas em
   paralelo e devolve os resultados (`is_error` nos erros de argumento) até a resposta só com
-  texto, até `Assistant:MaxIterations` voltas ou `Assistant:TimeoutSeconds` segundos. Falha do
+  texto, até `Assistant:MaxIterations` voltas ou `Assistant:TimeoutSeconds` segundos; cada
+  chamada ao modelo tem até `Assistant:MaxOutputTokens` tokens de saída (5000). Falha do
   provedor, recusa do modelo, resposta cortada (`max_tokens`), limite de voltas e tempo esgotado
   viram resposta amigável com status `Error` ou `Timeout` e `ErrorCode`. Recusa fora do domínio
   é reconhecida pelo marcador `[FORA_DO_DOMINIO]`, pedido no contexto de cada pergunta e

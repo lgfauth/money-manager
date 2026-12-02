@@ -111,6 +111,16 @@ public class AssistantCostCalculatorTests
     }
 
     [Fact]
+    public void AssistantOptions_Default_ShouldAllow5000OutputTokens()
+    {
+        // Act
+        var options = new AssistantOptions();
+
+        // Assert — especificação 010: espaço para propor várias recategorizações numa resposta
+        Assert.Equal(5000, options.MaxOutputTokens);
+    }
+
+    [Fact]
     public void ApiConfiguration_ShouldBindPricingAndPriceTheDefaultModel()
     {
         // Arrange — appsettings.json real da API Operacional
@@ -129,6 +139,7 @@ public class AssistantCostCalculatorTests
         Assert.Equal(2, options.MaxRetries);
         Assert.Equal(10, options.HistoryMessages);
         Assert.Equal(500, options.MaxQuestionLength);
+        Assert.Equal(5000, options.MaxOutputTokens);
         Assert.All(options.Pricing.Values, price =>
         {
             Assert.True(price.InputPerMillionTokens > 0);
