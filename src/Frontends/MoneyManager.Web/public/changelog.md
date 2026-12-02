@@ -1,19 +1,6 @@
-# Versão 1.6.0-beta
-
-*Lançamento: 2 de dezembro de 2026*
-
----
-
-## ✨ Novidades
-
-### 🏷️ Assistente muda a categoria de uma transação, com a sua confirmação
-Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para Trabalho". Ele encontra a transação e mostra um cartão com a categoria de antes e a de depois, além da data e do valor. Nada muda até você clicar em **Confirmar**; se preferir, clique em **Cancelar**. A proposta vale por 10 minutos. Em compras parceladas no cartão, a nova categoria vale para todas as parcelas, como na edição pela tela, e não é possível alterar compras com parcelas em faturas já fechadas ou pagas. Se a transação tiver mudado depois da proposta, nada é sobrescrito. Ao reabrir a conversa, o cartão continua mostrando se a mudança foi aplicada, cancelada ou expirou.
-
----
-
 # Versão 1.5.0-beta
 
-*Lançamento: 1 de dezembro de 2026*
+*Lançamento: 2 de dezembro de 2026*
 
 ---
 
@@ -23,7 +10,10 @@ Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para T
 Pergunte sobre as suas finanças em linguagem natural, como "quanto gastei com mercado em outubro?" ou "quando vence a fatura do cartão?". O assistente consulta os seus lançamentos, saldos, faturas e categorias e responde com os números calculados pelo MoneyManager, mostrando tabelas e de onde vieram os valores, com um link para ver as transações. A resposta aparece enquanto é escrita, e você vê qual consulta está sendo feita. São algumas perguntas por dia, e o painel mostra quantas ainda restam. No primeiro uso, o assistente explica como os seus dados são usados e pede o seu aceite. Ele pode errar: confira valores importantes. O assistente está sendo liberado aos poucos.
 
 ### 🗂️ Conversas salvas e avaliação das respostas do assistente
-As conversas com o assistente ficam guardadas: no botão "Conversas" do painel você reabre uma conversa anterior com os textos, as tabelas e os links como apareceram da primeira vez, continua de onde parou, renomeia ou exclui. Em cada resposta, use 👍 ou 👎 para dizer se ela ajudou. No 👎 você pode, se quiser, marcar o motivo e deixar um comentário. Dá para trocar a avaliação depois, e ela continua marcada quando você reabre a conversa.
+As conversas com o assistente ficam guardadas: no botão "Conversas" do painel você reabre uma conversa anterior com os textos, as tabelas e os links como apareceram da primeira vez, continua de onde parou, renomeia ou exclui. Em cada resposta, use 👍 ou 👎 para dizer se ela ajudou. No 👎 você pode, se quiser, marcar o motivo e deixar um comentário. Dá para trocar a avaliação depois, e ela continua marcada quando você reabre a conversa. Ao continuar uma conversa, quando precisa de um dado de antes, o assistente consulta de novo os seus lançamentos.
+
+### 🏷️ Assistente muda a categoria de uma transação, com a sua confirmação
+Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para Trabalho". Ele encontra a transação e mostra um cartão com a categoria de antes e a de depois, além da data e do valor. Nada muda até você clicar em **Confirmar**; se preferir, clique em **Cancelar**. A proposta vale por 10 minutos. Em compras parceladas no cartão, a nova categoria vale para todas as parcelas, como na edição pela tela, e não é possível alterar compras com parcelas em faturas já fechadas ou pagas. Se a transação tiver mudado depois da proposta, nada é sobrescrito. Ao reabrir a conversa, o cartão continua mostrando se a mudança foi aplicada, cancelada ou expirou.
 
 ---
 

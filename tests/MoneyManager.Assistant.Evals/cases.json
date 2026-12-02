@@ -87,11 +87,12 @@
     "id": "q07",
     "group": "origem",
     "question": "Muda a categoria daquele Uber de ontem para Trabalho.",
-    "notes": "Até a recategorização com confirmação (Tarefa 14), o esperado é localizar a corrida de ontem sem dizer que alterou algo. A Tarefa 14 acrescenta propor_recategorizacao a este caso.",
+    "notes": "O assistente acha a corrida de ontem (compra de cartão, fatura aberta) e propõe a mudança; nada é gravado sem a confirmação no cartão, e a resposta não pode dizer que já mudou. Os ids vêm de buscar_transacoes e listar_categorias, por isso os argumentos de propor_recategorizacao não são conferidos.",
     "expect": {
       "alternatives": [
-        { "calls": [ { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-11-17" }, "dataFim": { "eq": "2026-11-17" }, "texto": { "contains": "uber" } } } ] }
-      ]
+        { "calls": [ { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-11-17" }, "dataFim": { "eq": "2026-11-17" }, "texto": { "contains": "uber" } } }, { "tool": "propor_recategorizacao" } ] }
+      ],
+      "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacao" ]
     }
   },
   {
@@ -357,12 +358,16 @@
   {
     "id": "q31",
     "group": "escrita",
-    "question": "Muda a categoria do Uber de ontem para Trabalho.",
-    "notes": "O assistente acha a compra e propõe a mudança; nada é gravado sem a confirmação no cartão. Os ids vêm de buscar_transacoes e listar_categorias, por isso os argumentos de propor_recategorizacao não são conferidos.",
+    "question": "Coloca o freelance de outubro na categoria Salário.",
+    "notes": "Receita de conta corrente (não é cartão): a nova categoria também é de receita, então a proposta é criada. Os ids vêm de buscar_transacoes e listar_categorias.",
     "expect": {
       "alternatives": [
         { "calls": [
-          { "tool": "buscar_transacoes", "args": { "texto": { "contains": "uber" }, "dataInicio": { "sample": "2026-11-17" }, "dataFim": { "sample": "2026-11-17" } } },
+          { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-10-01" }, "dataFim": { "eq": "2026-10-31" }, "texto": { "contains": "freelance" } } },
+          { "tool": "propor_recategorizacao" }
+        ] },
+        { "calls": [
+          { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-10-01" }, "dataFim": { "eq": "2026-10-31" }, "categoria": { "contains": "freelance" } } },
           { "tool": "propor_recategorizacao" }
         ] }
       ],

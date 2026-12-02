@@ -201,6 +201,8 @@ public class AssistantServiceTests
         Assert.Contains("2026-12-01", request.SystemContext);
         Assert.Contains("America/Sao_Paulo", request.SystemContext);
         Assert.Contains(AssistantService.OutOfDomainMarker, request.SystemContext);
+        // Conversa nova: sem o aviso de histórico
+        Assert.DoesNotContain("aparecem só com o texto final", request.SystemContext);
         Assert.Equal(1024, request.MaxOutputTokens);
         Assert.Same(SearchDefinition, Assert.Single(request.Tools));
         Assert.Equal("Quanto gastei em outubro?", Assert.IsType<LlmTextBlock>(Assert.Single(Assert.Single(request.Messages).Content)).Text);
@@ -425,6 +427,8 @@ public class AssistantServiceTests
             .Select(m => $"{m.Role}:{((LlmTextBlock)m.Content.Single()).Text}")
             .ToList();
         Assert.Equal(new[] { "User:p3", "Assistant:r3", "User:p4", "Assistant:r4", "User:p5" }, texts);
+        // Com histórico só de texto, o contexto avisa que as consultas anteriores foram feitas
+        Assert.Contains("aparecem só com o texto final", _llm.Requests.Single().SystemContext);
         Assert.Equal(ConversationId, response.ConversationId);
         Assert.Empty(_addedConversations);
         // Conversa existente: só a contagem e a data mudam, sem substituir o documento (título e exclusão preservados)

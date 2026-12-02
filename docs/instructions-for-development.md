@@ -232,7 +232,9 @@ Destaques:
   cache), custo, latência, voltas, chamadas de ferramenta com resumo, até 5 tabelas e a cópia dos
   cartões de confirmação (`actionProposals`). O
   histórico enviado ao modelo tem só texto das últimas `Assistant:HistoryMessages` mensagens
-  concluídas. Logs só com IDs, contagens, nomes de ferramenta, `ErrorCode` e durações.
+  concluídas; quando há histórico, o contexto da pergunta avisa que as consultas das respostas
+  anteriores foram feitas e não são reenviadas (sem o aviso, o modelo dizia que os valores de antes
+  não tinham sido verificados). Logs só com IDs, contagens, nomes de ferramenta, `ErrorCode` e durações.
 - **Conversas e avaliações do assistente** (`AssistantConversations` →
   `AssistantConversationService`, especificação 009) — todas exigem premium (`403`) e devolvem
   `404` para conversa ou mensagem inexistente, excluída ou de outro usuário.

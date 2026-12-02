@@ -274,7 +274,7 @@ public class AssistantService : IAssistantService
         var answerText = new AnswerTextStream(OutOfDomainMarker);
         var messages = new List<LlmMessage>(history) { LlmMessage.UserText(question) };
         var toolContext = new ToolContext(loop.UserId) { ConversationId = loop.ConversationId, MessageId = loop.MessageId };
-        var systemContext = BuildSystemContext();
+        var systemContext = BuildSystemContext(hasHistory: history.Count > 0);
         var tools = _toolRegistry.GetDefinitions();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.TimeoutSeconds));
@@ -441,9 +441,11 @@ public class AssistantService : IAssistantService
 
     /// <summary>
     /// Contexto enviado depois do prompt estável a cada pergunta: data e fuso (o modelo resolve
-    /// datas relativas) e o marcador de recusa fora do domínio, lido pelo serviço.
+    /// datas relativas) e o marcador de recusa fora do domínio, lido pelo serviço. Numa conversa com
+    /// histórico, avisa que as respostas anteriores vêm só com o texto: sem esse aviso, o modelo vê
+    /// valores sem as consultas que os trouxeram e passa a dizer que eles não foram verificados.
     /// </summary>
-    private string BuildSystemContext()
+    private string BuildSystemContext(bool hasHistory)
     {
         var today = AssistantToolFormat.TodayInBrazil(_timeProvider);
         var weekday = today.ToString("dddd", CultureInfo.GetCultureInfo("pt-BR"));
@@ -452,9 +454,15 @@ public class AssistantService : IAssistantService
             # Contexto da conversa
             - Data atual: {AssistantToolFormat.Date(today)} ({weekday}).
             - Fuso horário: America/Sao_Paulo.
-            - Quando recusar uma pergunta por estar fora das finanças do usuário no app, comece a resposta exatamente com {OutOfDomainMarker} e escreva a recusa logo depois. Não use esse marcador em nenhuma outra situação.
+            - Quando recusar uma pergunta por estar fora das finanças do usuário no app, comece a resposta exatamente com {OutOfDomainMarker} e escreva a recusa logo depois. Não use esse marcador em nenhuma outra situação.{(hasHistory ? HistoryNote : string.Empty)}
             """;
     }
+
+    /// <summary>Aviso do contexto para conversas com histórico (as consultas anteriores não são reenviadas).</summary>
+    internal const string HistoryNote = """
+
+        - As mensagens anteriores desta conversa aparecem só com o texto final das respostas: as consultas às ferramentas feitas nelas não são reenviadas, mas foram feitas. Não diga que respostas anteriores não foram verificadas nem as corrija por isso. Se precisar de um dado de antes (por exemplo, um id de transação), consulte de novo com as ferramentas.
+        """;
 
     private static string BuildTitle(string question)
     {
