@@ -94,6 +94,87 @@ public class AssistantConversationServiceTests
     // --- Histórico ---
 
     [Fact]
+    public async Task GetMessagesAsync_ShouldShowConfirmationCardsWithCurrentStatus()
+    {
+        // Arrange: três cartões — confirmado, pendente vencido (ainda no banco) e apagado pelo TTL
+        var nowUtc = Now.UtcDateTime;
+        AssistantActionProposal Proposal(string id, string description) => new()
+        {
+            ActionId = id,
+            Payload = new AssistantRecategorizationPayload
+            {
+                Source = AssistantTransactionSource.Card,
+                Description = description,
+                Amount = 900m,
+                Installments = 3,
+                FromCategoryName = "Compras",
+                ToCategoryName = "Casa"
+            },
+            ExpiresAt = nowUtc.AddMinutes(-30)
+        };
+        const string confirmedId = "64b7f0c2a1b2c3d4e5f60730";
+        const string expiredId = "64b7f0c2a1b2c3d4e5f60731";
+        const string purgedId = "64b7f0c2a1b2c3d4e5f60732";
+        _answer.ActionProposals = [Proposal(confirmedId, "Geladeira"), Proposal(expiredId, "Uber"), Proposal(purgedId, "Mercado")];
+        _messages.GetRecentByConversationAsync(UserId, ConversationId, AssistantConversationService.MaxHistoryMessages).Returns([_answer]);
+
+        var actions = Substitute.For<IAssistantPendingActionRepository>();
+        actions.GetByIdsAsync(UserId, Arg.Is<IReadOnlyCollection<string>>(ids => ids.Count == 3))
+            .Returns(
+            [
+                new AssistantPendingAction
+                {
+                    Id = confirmedId, UserId = UserId, MessageId = AnswerId, Status = AssistantPendingActionStatus.Confirmed,
+                    ResolvedAt = nowUtc.AddMinutes(-35), ExpiresAt = nowUtc.AddMinutes(-30), Payload = Proposal(confirmedId, "Geladeira").Payload
+                },
+                new AssistantPendingAction
+                {
+                    Id = expiredId, UserId = UserId, MessageId = AnswerId, Status = AssistantPendingActionStatus.Pending,
+                    ExpiresAt = nowUtc.AddMinutes(-30), Payload = Proposal(expiredId, "Uber").Payload
+                }
+            ]);
+        _unitOfWork.AssistantPendingActions.Returns(actions);
+
+        // Act
+        var history = await CreateService().GetMessagesAsync(UserId, ConversationId);
+
+        // Assert
+        var cards = Assert.Single(history.Messages).PendingActions;
+        Assert.Collection(cards,
+            card =>
+            {
+                Assert.Equal("Confirmed", card.Status);
+                Assert.Equal("Geladeira", card.Description);
+                Assert.Equal(3, card.Installments);
+                Assert.Equal("Card", card.Source);
+                Assert.Equal(AnswerId, card.MessageId);
+            },
+            card => Assert.Equal("Expired", card.Status),
+            card =>
+            {
+                Assert.Equal("Expired", card.Status);
+                Assert.Equal("Mercado", card.Description);
+                Assert.Equal("Casa", card.ToCategoryName);
+            });
+    }
+
+    [Fact]
+    public async Task GetMessagesAsync_WithoutProposals_ShouldNotQueryPendingActions()
+    {
+        // Arrange
+        _messages.GetRecentByConversationAsync(UserId, ConversationId, AssistantConversationService.MaxHistoryMessages).Returns([_answer]);
+        var actions = Substitute.For<IAssistantPendingActionRepository>();
+        _unitOfWork.AssistantPendingActions.Returns(actions);
+
+        // Act
+        var history = await CreateService().GetMessagesAsync(UserId, ConversationId);
+
+        // Assert
+        Assert.Empty(Assert.Single(history.Messages).PendingActions);
+        await actions.DidNotReceiveWithAnyArgs().GetByIdsAsync(default!, default!);
+    }
+
+    [Fact]
     public async Task GetMessagesAsync_ShouldReturnTextsTablesAndFeedbackInOrder()
     {
         // Arrange

@@ -1,3 +1,16 @@
+# Versão 1.6.0-beta
+
+*Lançamento: 2 de dezembro de 2026*
+
+---
+
+## ✨ Novidades
+
+### 🏷️ Assistente muda a categoria de uma transação, com a sua confirmação
+Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para Trabalho". Ele encontra a transação e mostra um cartão com a categoria de antes e a de depois, além da data e do valor. Nada muda até você clicar em **Confirmar**; se preferir, clique em **Cancelar**. A proposta vale por 10 minutos. Em compras parceladas no cartão, a nova categoria vale para todas as parcelas, como na edição pela tela, e não é possível alterar compras com parcelas em faturas já fechadas ou pagas. Se a transação tiver mudado depois da proposta, nada é sobrescrito. Ao reabrir a conversa, o cartão continua mostrando se a mudança foi aplicada, cancelada ou expirou.
+
+---
+
 # Versão 1.5.0-beta
 
 *Lançamento: 1 de dezembro de 2026*

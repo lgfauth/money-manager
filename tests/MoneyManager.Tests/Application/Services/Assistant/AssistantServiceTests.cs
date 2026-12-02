@@ -821,6 +821,76 @@ public class AssistantServiceTests
         Assert.Equal(AssistantService.MaxDisplayBlocks, Answer.DisplayBlocks.Count);
     }
 
+    [Fact]
+    public async Task AskAsync_WhenToolProposesChange_ShouldSendPendingActionAfterToolEndAndStoreProposal()
+    {
+        // Arrange
+        var now = AssistantToolScenario.Time.GetUtcNow().UtcDateTime;
+        ToolContext? receivedContext = null;
+        var action = new AssistantPendingAction
+        {
+            UserId = UserId,
+            Payload = new AssistantRecategorizationPayload
+            {
+                Source = AssistantTransactionSource.Card,
+                TransactionId = "64b7f0c2a1b2c3d4e5f60799",
+                Description = "UBER *TRIP",
+                Amount = 27.40m,
+                FromCategoryName = "Transporte",
+                ToCategoryId = "64b7f0c2a1b2c3d4e5f60798",
+                ToCategoryName = "Trabalho"
+            },
+            ExpiresAt = now.AddMinutes(10)
+        };
+        _llm.Enqueue(ToolUse(("toolu_1", "propor_recategorizacao", new { transacaoId = "x", novaCategoriaId = "y" })));
+        _llm.Enqueue(Text("Preparei a mudança; confirme no cartão."));
+        _tools.ExecuteAsync("propor_recategorizacao", Arg.Do<ToolContext>(context => receivedContext = context), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(new AssistantToolResult { ModelContent = "{}", Summary = "proposta", PendingAction = action });
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert: a ferramenta recebe a conversa e a resposta a que a proposta pertence
+        Assert.NotNull(receivedContext);
+        Assert.Equal(UserId, receivedContext!.UserId);
+        Assert.Equal(result.ConversationId, receivedContext.ConversationId);
+        Assert.Equal(result.MessageId, receivedContext.MessageId);
+
+        // Assert: o cartão vem logo depois do tool_end da ferramenta
+        var types = result.Events.Select(e => e.EventName).ToList();
+        Assert.Equal(types.IndexOf(AssistantToolEndEvent.Name) + 1, types.IndexOf(AssistantPendingActionEvent.Name));
+        var pending = Assert.Single(result.Events.OfType<AssistantPendingActionEvent>());
+        Assert.Equal("toolu_1", pending.ToolUseId);
+        Assert.Equal(action.Id, pending.Action.Id);
+        Assert.Equal("Pending", pending.Action.Status);
+        Assert.Equal("Transporte", pending.Action.FromCategoryName);
+        Assert.Equal("Trabalho", pending.Action.ToCategoryName);
+
+        // Assert: a resposta guarda a cópia do cartão para reabrir a conversa igual
+        var proposal = Assert.Single(Answer.ActionProposals);
+        Assert.Equal(action.Id, proposal.ActionId);
+        Assert.Equal(action.ExpiresAt, proposal.ExpiresAt);
+        Assert.Equal("UBER *TRIP", proposal.Payload.Description);
+        Assert.Equal("Ok", result.Status);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenToolReturnsErrorWithoutProposal_ShouldNotSendPendingAction()
+    {
+        // Arrange
+        _llm.Enqueue(ToolUse(("toolu_1", "propor_recategorizacao", new { transacaoId = "x", novaCategoriaId = "y" })));
+        _llm.Enqueue(Text("Não encontrei a transação."));
+        _tools.ExecuteAsync("propor_recategorizacao", Arg.Any<ToolContext>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(AssistantToolResult.Error(AssistantToolErrorCodes.NotFound, "A transação não foi encontrada."));
+
+        // Act
+        var result = await AskAsync();
+
+        // Assert
+        Assert.Empty(result.Events.OfType<AssistantPendingActionEvent>());
+        Assert.Empty(Answer.ActionProposals);
+    }
+
     /// <summary>
     /// Modelo simulado: devolve as respostas na ordem, envia o texto de cada uma como trecho de
     /// streaming e guarda cópia de cada requisição.

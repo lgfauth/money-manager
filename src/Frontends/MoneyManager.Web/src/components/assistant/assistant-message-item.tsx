@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import type { AssistantChatMessage } from "@/types/assistant";
+import { AssistantActionCard } from "./assistant-action-card";
 import { AssistantFeedback } from "./assistant-feedback";
 import { AssistantTable } from "./assistant-table";
 
@@ -58,6 +59,10 @@ export function AssistantMessageItem({ message, onNavigate }: AssistantMessageIt
 
       {message.displayBlocks.map((block, index) => (
         <AssistantTable key={`${block.toolName}-${index}`} block={block} onNavigate={onNavigate} />
+      ))}
+
+      {message.actions.map((action) => (
+        <AssistantActionCard key={action.id} action={action} />
       ))}
 
       {message.status === "error" && message.errorMessage && (

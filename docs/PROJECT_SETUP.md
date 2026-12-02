@@ -122,7 +122,7 @@ dotnet test MoneyManager.sln
 
 ### Avaliação do assistente (evals)
 
-`tests/MoneyManager.Assistant.Evals` roda os 30 casos de `cases.json` contra o assistente e grava
+`tests/MoneyManager.Assistant.Evals` roda os 32 casos de `cases.json` contra o assistente e grava
 um relatório. Não faz parte do `dotnet test`: a rodada real chama a API paga da Anthropic e não é
 determinística. Use antes de ativar uma nova versão de prompt ou um novo modelo.
 
@@ -239,14 +239,16 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 
 ### Assistente financeiro (IA, em construção)
 
-- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; responde em streaming SSE (`text/event-stream`) com os eventos `tool_start`, `tool_end`, `text_delta` e, por último, `done` ou `error`. Teste com `curl -N`.
+- `POST /api/assistant/conversations/messages` - Pergunta (`{ "question": "..." }`, até 500 caracteres) em uma conversa nova; responde em streaming SSE (`text/event-stream`) com os eventos `tool_start`, `tool_end`, `pending_action` (cartão de confirmação de uma mudança de categoria proposta), `text_delta` e, por último, `done` ou `error`. Teste com `curl -N`.
 - `POST /api/assistant/conversations/{id}/messages` - Mesma pergunta em streaming, continuando uma conversa do usuário (`404` se não existir). Os status abaixo valem para as duas rotas e são devolvidos antes de o stream abrir. Só premium (`403`); desligado por padrão ou teto de custo do mês atingido (`503`); sem consentimento (`428`); cota do dia esgotada ou mais de 5 perguntas por minuto (`429`); outra pergunta em andamento (`409`)
 - `GET /api/assistant/quota` - Perguntas usadas e restantes no dia (Brasília), horário de renovação, disponibilidade e situação do consentimento. Só premium
 - `POST /api/assistant/consent` - Aceite do consentimento do assistente (`{ "version": "..." }`, a versão devolvida por `/quota`; `400` se não for a atual). Só premium
 - `GET /api/assistant/conversations?page=1&pageSize=20` - Conversas do usuário, da mais recente para a mais antiga (até 50 por página)
-- `GET /api/assistant/conversations/{id}/messages` - Histórico da conversa com textos, tabelas e avaliações
+- `GET /api/assistant/conversations/{id}/messages` - Histórico da conversa com textos, tabelas, cartões de confirmação (com a situação atual) e avaliações
 - `PATCH /api/assistant/conversations/{id}` - Renomeia (`{ "title": "..." }`, de 1 a 60 caracteres)
 - `DELETE /api/assistant/conversations/{id}` - Exclui a conversa (soft delete, `204`)
+- `POST /api/assistant/actions/{id}/confirm` - Confirma a mudança de categoria proposta pelo assistente e grava pela edição manual (compra parcelada muda em todas as parcelas). Confirmar de novo devolve o mesmo resultado sem gravar. `404` para proposta de outro usuário; `409` para expirada (10 minutos), cancelada ou transação que mudou depois da proposta
+- `POST /api/assistant/actions/{id}/cancel` - Cancela a proposta; nada é gravado (`409` se já foi confirmada)
 - `POST /api/assistant/messages/{id}/feedback` - Avalia uma resposta (`{ "rating": "up" | "down", "reason": "wrong" | "misunderstood" | "slow" | "other", "comment": "..." }`); uma nova avaliação substitui a anterior
 - As rotas de conversas e avaliação exigem premium (`403`) e devolvem `404` para conversa ou mensagem inexistente, excluída ou de outro usuário
 

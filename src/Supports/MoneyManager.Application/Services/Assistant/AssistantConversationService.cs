@@ -15,7 +15,7 @@ public interface IAssistantConversationService
 
     /// <summary>
     /// Mensagens da conversa em ordem cronológica (até <see cref="AssistantConversationService.MaxHistoryMessages"/>
-    /// mais recentes), com tabelas e avaliação. Conversa inexistente, excluída ou de outro usuário:
+    /// mais recentes), com tabelas, cartões de confirmação (com a situação atual) e avaliação. Conversa inexistente, excluída ou de outro usuário:
     /// <see cref="KeyNotFoundException"/>.
     /// </summary>
     Task<AssistantConversationHistoryResponseDto> GetMessagesAsync(string userId, string conversationId);
@@ -91,10 +91,18 @@ public class AssistantConversationService : IAssistantConversationService
         var conversation = await LoadConversationAsync(userId, conversationId);
         var messages = await _unitOfWork.AssistantMessages.GetRecentByConversationAsync(userId, conversation.Id, MaxHistoryMessages);
 
+        // Situação atual dos cartões de confirmação; a proposta pendente vencida já pode ter sido
+        // apagada pelo índice TTL e aparece como expirada
+        var actionIds = messages.SelectMany(message => message.ActionProposals).Select(proposal => proposal.ActionId).Distinct().ToList();
+        var actions = actionIds.Count == 0
+            ? new Dictionary<string, AssistantPendingAction>()
+            : (await _unitOfWork.AssistantPendingActions.GetByIdsAsync(userId, actionIds)).ToDictionary(action => action.Id);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+
         return new AssistantConversationHistoryResponseDto
         {
             Conversation = MapConversation(conversation),
-            Messages = messages.Select(MapMessage).ToList()
+            Messages = messages.Select(message => MapMessage(message, actions, now)).ToList()
         };
     }
 
@@ -215,7 +223,10 @@ public class AssistantConversationService : IAssistantConversationService
         CreatedAt = conversation.CreatedAt
     };
 
-    private static AssistantConversationMessageResponseDto MapMessage(AssistantMessage message) => new()
+    private static AssistantConversationMessageResponseDto MapMessage(
+        AssistantMessage message,
+        IReadOnlyDictionary<string, AssistantPendingAction> actions,
+        DateTime nowUtc) => new()
     {
         Id = message.Id,
         Role = message.Role.ToString(),
@@ -223,6 +234,9 @@ public class AssistantConversationService : IAssistantConversationService
         Status = message.Status.ToString(),
         CreatedAt = message.CreatedAt,
         DisplayBlocks = message.DisplayBlocks.Select(AssistantService.MapDisplayBlock).ToList(),
+        PendingActions = message.ActionProposals
+            .Select(proposal => AssistantActionService.Map(proposal, message.Id, actions.GetValueOrDefault(proposal.ActionId), nowUtc))
+            .ToList(),
         Feedback = message.Feedback is null ? null : MapFeedback(message.Id, message.Feedback)
     };
 

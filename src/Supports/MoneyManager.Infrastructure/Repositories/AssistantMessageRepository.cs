@@ -120,10 +120,11 @@ public class AssistantMessageRepository : Repository<AssistantMessage>, IAssista
             Builders<AssistantMessage>.Filter.Gte(m => m.CreatedAt, fromUtc),
             Builders<AssistantMessage>.Filter.Lt(m => m.CreatedAt, toUtc));
 
-        // Métricas não precisam do conteúdo: o texto da conversa nunca sai do banco por aqui
+        // Métricas não precisam do conteúdo: o texto da conversa e os cartões de confirmação nunca saem do banco por aqui
         var projection = Builders<AssistantMessage>.Projection
             .Exclude(m => m.Content)
             .Exclude(m => m.DisplayBlocks)
+            .Exclude(m => m.ActionProposals)
             .Exclude("toolCalls.argumentsJson")
             .Exclude("toolCalls.resultSummary");
 
@@ -162,6 +163,7 @@ public class AssistantMessageRepository : Repository<AssistantMessage>, IAssista
         var projection = Builders<AssistantMessage>.Projection
             .Exclude(m => m.Content)
             .Exclude(m => m.DisplayBlocks)
+            .Exclude(m => m.ActionProposals)
             .Exclude("toolCalls.argumentsJson")
             .Exclude("toolCalls.resultSummary")
             .Exclude("feedback.comment");

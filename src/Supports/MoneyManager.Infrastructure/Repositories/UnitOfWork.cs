@@ -30,6 +30,7 @@ public class UnitOfWork : IUnitOfWork
     private IAssistantMessageRepository? _assistantMessageRepository;
     private IAssistantPromptRepository? _assistantPromptRepository;
     private IAssistantSettingsRepository? _assistantSettingsRepository;
+    private IAssistantPendingActionRepository? _assistantPendingActionRepository;
 
     public UnitOfWork(MongoContext context)
     {
@@ -58,6 +59,7 @@ public class UnitOfWork : IUnitOfWork
     public IAssistantMessageRepository AssistantMessages => _assistantMessageRepository ??= new AssistantMessageRepository(_context);
     public IAssistantPromptRepository AssistantPrompts => _assistantPromptRepository ??= new AssistantPromptRepository(_context);
     public IAssistantSettingsRepository AssistantSettings => _assistantSettingsRepository ??= new AssistantSettingsRepository(_context);
+    public IAssistantPendingActionRepository AssistantPendingActions => _assistantPendingActionRepository ??= new AssistantPendingActionRepository(_context);
 
     public async Task<int> SaveChangesAsync()
     {

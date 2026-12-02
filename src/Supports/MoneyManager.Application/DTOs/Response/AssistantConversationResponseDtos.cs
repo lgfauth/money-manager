@@ -18,8 +18,9 @@ public class AssistantConversationHistoryResponseDto
 }
 
 /// <summary>
-/// Mensagem do histórico. As respostas trazem as tabelas gravadas (<see cref="DisplayBlocks"/>),
-/// para a interface montar a conversa como na primeira exibição, e a avaliação do usuário.
+/// Mensagem do histórico. As respostas trazem as tabelas gravadas (<see cref="DisplayBlocks"/>) e os
+/// cartões de confirmação (<see cref="PendingActions"/>), para a interface montar a conversa como na
+/// primeira exibição, e a avaliação do usuário.
 /// </summary>
 public class AssistantConversationMessageResponseDto
 {
@@ -36,6 +37,9 @@ public class AssistantConversationMessageResponseDto
     public DateTime CreatedAt { get; set; }
 
     public List<AssistantDisplayBlockDto> DisplayBlocks { get; set; } = [];
+
+    /// <summary>Cartões de confirmação das alterações propostas na resposta, com a situação atual.</summary>
+    public List<AssistantPendingActionResponseDto> PendingActions { get; set; } = [];
 
     public AssistantFeedbackResponseDto? Feedback { get; set; }
 }

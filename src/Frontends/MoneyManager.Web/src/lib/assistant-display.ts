@@ -4,6 +4,7 @@ import type {
   AssistantConversationMessageDto,
   AssistantDisplaySourceDto,
   AssistantFeedbackReason,
+  AssistantPendingActionDto,
 } from "@/types/assistant";
 
 const MONTHS = [
@@ -144,7 +145,7 @@ export const ASSISTANT_FEEDBACK_REASONS: { value: AssistantFeedbackReason; label
 
 /**
  * Converte o histórico da API nas mensagens do painel, para a conversa reaberta aparecer como na
- * primeira exibição: texto, tabelas e fontes. Resposta com erro ou tempo esgotado tem gravada só a
+ * primeira exibição: texto, tabelas, fontes e cartões de confirmação (com a situação atual). Resposta com erro ou tempo esgotado tem gravada só a
  * mensagem amigável, que aparece como erro. Os rótulos das ferramentas não são gravados.
  */
 export function toChatMessages(messages: AssistantConversationMessageDto[]): AssistantChatMessage[] {
@@ -157,6 +158,7 @@ export function toChatMessages(messages: AssistantConversationMessageDto[]): Ass
         status: "ok",
         tools: [],
         displayBlocks: [],
+        actions: [],
       };
     }
 
@@ -168,11 +170,28 @@ export function toChatMessages(messages: AssistantConversationMessageDto[]): Ass
       status: isError ? "error" : message.status === "Refused" ? "refused" : "ok",
       tools: [],
       displayBlocks: message.displayBlocks ?? [],
+      actions: message.pendingActions ?? [],
       errorMessage: isError ? message.content : undefined,
       messageId: message.id,
       feedback: message.feedback,
     };
   });
+}
+
+/** Situação exibida no cartão: pendente com o prazo vencido aparece como expirada. */
+export function getEffectiveActionStatus(
+  action: Pick<AssistantPendingActionDto, "status" | "expiresAt">,
+  now: number = Date.now()
+): AssistantPendingActionDto["status"] {
+  if (action.status !== "Pending") return action.status;
+  const expiresAt = Date.parse(action.expiresAt);
+  return Number.isFinite(expiresAt) && now >= expiresAt ? "Expired" : "Pending";
+}
+
+/** "28/10/2026" a partir de "AAAA-MM-DD..." sem conversão de fuso. */
+export function formatCalendarDate(value: string): string {
+  const date = parseCalendarDate(value);
+  return date ? toBrazilianDate(date) : value;
 }
 
 /** "Hoje, 14:32", "Ontem, 09:05" ou "28/11/2026", no fuso do navegador. */

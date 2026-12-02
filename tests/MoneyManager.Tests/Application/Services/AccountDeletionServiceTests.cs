@@ -29,6 +29,7 @@ public class AccountDeletionServiceTests
     private readonly IMonthlySnapshotRepository _monthlySnapshotRepo;
     private readonly ISubscriptionRepository _subscriptionRepo;
     private readonly IRepository<UserReport> _userReportRepo;
+    private readonly IAssistantPendingActionRepository _assistantPendingActionRepo;
     private readonly IAssistantMessageRepository _assistantMessageRepo;
     private readonly IAssistantConversationRepository _assistantConversationRepo;
     private readonly IBankMcpClient _bankMcpClient;
@@ -67,6 +68,7 @@ public class AccountDeletionServiceTests
         _monthlySnapshotRepo = Substitute.For<IMonthlySnapshotRepository>();
         _subscriptionRepo = Substitute.For<ISubscriptionRepository>();
         _userReportRepo = Substitute.For<IRepository<UserReport>>();
+        _assistantPendingActionRepo = Substitute.For<IAssistantPendingActionRepository>();
         _assistantMessageRepo = Substitute.For<IAssistantMessageRepository>();
         _assistantConversationRepo = Substitute.For<IAssistantConversationRepository>();
 
@@ -88,6 +90,7 @@ public class AccountDeletionServiceTests
         _unitOfWork.MonthlySnapshots.Returns(_monthlySnapshotRepo);
         _unitOfWork.Subscriptions.Returns(_subscriptionRepo);
         _unitOfWork.UserReports.Returns(_userReportRepo);
+        _unitOfWork.AssistantPendingActions.Returns(_assistantPendingActionRepo);
         _unitOfWork.AssistantMessages.Returns(_assistantMessageRepo);
         _unitOfWork.AssistantConversations.Returns(_assistantConversationRepo);
 
@@ -110,6 +113,7 @@ public class AccountDeletionServiceTests
             ("monthly_snapshots", _monthlySnapshotRepo),
             ("subscriptions", _subscriptionRepo),
             ("user_reports", _userReportRepo),
+            ("assistant_pending_actions", _assistantPendingActionRepo),
             ("assistant_messages", _assistantMessageRepo),
             ("assistant_conversations", _assistantConversationRepo),
         ];
@@ -137,7 +141,7 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task GetUserDataCountAsync_ShouldReturnSumOfCountsOfAllCollections()
     {
-        // Arrange — valor diferente por coleção (1, 2, ..., 19)
+        // Arrange — valor diferente por coleção (1, 2, ..., 20)
         long expected = 0;
         for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
         {
@@ -150,9 +154,9 @@ public class AccountDeletionServiceTests
         var total = await _service.GetUserDataCountAsync(UserId);
 
         // Assert
-        Assert.Equal(19, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(20, _repositoriesInDeletionOrder.Count);
         Assert.Equal(expected, total);
-        Assert.Equal(190, total);
+        Assert.Equal(210, total);
     }
 
     [Theory]
@@ -226,7 +230,7 @@ public class AccountDeletionServiceTests
 
         // Assert
         Assert.True(result);
-        Assert.Equal(19, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(20, _repositoriesInDeletionOrder.Count);
         foreach (var (collectionName, repository) in _repositoriesInDeletionOrder)
         {
             Assert.True(DeleteCalls(repository) == 1, $"A coleção {collectionName} deveria ser apagada uma vez.");

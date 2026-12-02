@@ -49,6 +49,13 @@ public class AssistantMessage
     [BsonElement("displayBlocks")]
     public List<AssistantDisplayBlock> DisplayBlocks { get; set; } = [];
 
+    /// <summary>
+    /// Alterações propostas nesta resposta (cartões de confirmação), com a cópia do antes e depois.
+    /// A situação de cada uma é lida de <see cref="AssistantPendingAction"/>.
+    /// </summary>
+    [BsonElement("actionProposals")]
+    public List<AssistantActionProposal> ActionProposals { get; set; } = [];
+
     [BsonElement("model")]
     public string? Model { get; set; }
 
@@ -192,6 +199,27 @@ public class AssistantDisplaySource
     /// <summary>Verdadeiro quando o filtro principal foi texto livre (a página não aceita pela URL).</summary>
     [BsonElement("hasTextFilter")]
     public bool HasTextFilter { get; set; }
+}
+
+/// <summary>
+/// Cartão de confirmação mostrado numa resposta: aponta para a <see cref="AssistantPendingAction"/>
+/// e guarda a cópia do antes e depois, que continua visível depois que a proposta pendente vence e
+/// é apagada pelo índice TTL.
+/// </summary>
+public class AssistantActionProposal
+{
+    [BsonElement("actionId")]
+    public string ActionId { get; set; } = string.Empty;
+
+    [BsonElement("type")]
+    [BsonRepresentation(BsonType.String)]
+    public AssistantPendingActionType Type { get; set; } = AssistantPendingActionType.Recategorize;
+
+    [BsonElement("payload")]
+    public AssistantRecategorizationPayload Payload { get; set; } = new();
+
+    [BsonElement("expiresAt")]
+    public DateTime ExpiresAt { get; set; }
 }
 
 /// <summary>Avaliação do usuário para uma resposta. Pode ser alterada depois.</summary>

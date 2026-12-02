@@ -169,7 +169,7 @@ financeiras do usuário autenticado. Controllers atuais:
 `CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
 `FinancialHealth`, `BankConnections`, `Subscriptions`, `Receipts`, `Documents`,
 `Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`,
-`AssistantConversations`.
+`AssistantConversations`, `AssistantActions`.
 
 Destaques:
 
@@ -191,7 +191,8 @@ Destaques:
   `data: <json camelCase>`:
   `tool_start` (`toolUseId`, `toolName`, `label` — rótulo amigável da ferramenta),
   `tool_end` (`toolUseId`, `toolName`, `isSuccess`, `display` — a tabela com a fonte, só quando
-  ela também é gravada), `text_delta` (`text`), `done` (`conversationId`, `messageId`, `status`
+  ela também é gravada), `pending_action` (`toolUseId`, `action` — cartão de confirmação de uma
+  alteração proposta, logo depois do `tool_end` da ferramenta), `text_delta` (`text`), `done` (`conversationId`, `messageId`, `status`
   `Ok` ou `Refused`, `remainingQuota`, `costUsd`) e `error` (`conversationId`, `messageId`,
   `status` `Error` ou `Timeout`, `errorCode`, `message` amigável; o texto já recebido deve ser
   descartado). Cada `tool_start` tem o seu `tool_end` (as ferramentas de uma volta abrem todas
@@ -228,7 +229,8 @@ Destaques:
   é reconhecida pelo marcador `[FORA_DO_DOMINIO]`, pedido no contexto de cada pergunta e
   retirado do texto, e grava `Refused`. A pergunta é gravada em `Processing` antes do loop e
   recebe o status final; a resposta grava modelo, versão do prompt, tokens (inclusive de
-  cache), custo, latência, voltas, chamadas de ferramenta com resumo e até 5 tabelas. O
+  cache), custo, latência, voltas, chamadas de ferramenta com resumo, até 5 tabelas e a cópia dos
+  cartões de confirmação (`actionProposals`). O
   histórico enviado ao modelo tem só texto das últimas `Assistant:HistoryMessages` mensagens
   concluídas. Logs só com IDs, contagens, nomes de ferramenta, `ErrorCode` e durações.
 - **Conversas e avaliações do assistente** (`AssistantConversations` →
@@ -238,7 +240,8 @@ Destaques:
   `AssistantConversationListValidator`) lista as conversas não excluídas da mais recente
   (`lastMessageAt`) para a mais antiga; `GET /api/assistant/conversations/{id}/messages` devolve
   a conversa e as até 200 mensagens mais recentes em ordem cronológica, com status, tabelas
-  gravadas (`displayBlocks`) e avaliação; `PATCH /api/assistant/conversations/{id}`
+  gravadas (`displayBlocks`), cartões de confirmação com a situação atual (`pendingActions`;
+  proposta pendente vencida, ou já apagada pelo índice TTL, aparece como `Expired`) e avaliação; `PATCH /api/assistant/conversations/{id}`
   (`{ title }`, de 1 a 60 caracteres, `AssistantConversationRenameValidator`) renomeia;
   `DELETE /api/assistant/conversations/{id}` faz soft delete (`204`), e uma pergunta para a
   conversa excluída também recebe `404`; `POST /api/assistant/messages/{id}/feedback`
@@ -249,6 +252,22 @@ Destaques:
   nova resposta alteram só os campos envolvidos (`UpdateTitleAsync`, `SoftDeleteAsync`,
   `SetFeedbackAsync`, `RecordMessagesAsync`), sem substituir o documento, para uma operação não
   desfazer a outra. O comentário da avaliação não vai para o log.
+- **Alterações propostas pelo assistente** (`AssistantActions` → `AssistantActionService`,
+  especificação 009) — a ferramenta `propor_recategorizacao` só grava uma proposta pendente
+  (`AssistantPendingAction`, prazo de 10 minutos); a gravação acontece fora do loop do modelo,
+  quando o usuário clica no cartão. `POST /api/assistant/actions/{id}/confirm` exige premium,
+  confere dono (`404` para inexistente ou de outro usuário), situação e prazo (`409` com mensagem
+  própria para cancelada ou expirada), confere de novo a transação e a categoria (`409` se a
+  transação mudou de categoria depois da proposta, foi excluída, se a categoria não existe mais
+  ou se alguma parcela está em fatura fechada, paga ou vencida) e grava pelo mesmo caminho da
+  edição manual (`ITransactionService.UpdateAsync` ou `ICreditCardTransactionService.UpdateAsync`,
+  que muda todas as parcelas da compra). A troca `Pending → Confirmed` é atômica no banco
+  (`TryChangeStatusAsync`) e acontece antes da gravação, então duas confirmações simultâneas
+  gravam uma vez só; se a gravação falhar, a proposta volta a `Pending`. Confirmar de novo devolve
+  o mesmo resultado sem gravar. `POST /api/assistant/actions/{id}/cancel` cancela a proposta
+  pendente (idempotente; vencida volta como `Expired`; já confirmada → `409`). As duas devolvem o
+  cartão (`AssistantPendingActionResponseDto`); `AssistantActionConflictException` vira `409` no
+  `ExceptionHandlingMiddleware`.
 - **Importação de fatura de cartão por IA** (`CreditCardInvoiceImports` →
   `CreditCardInvoiceImportService`) — upload multipart (`creditCardId` + `files`) de
   **um PDF** (até 20 MB) ou de **1 a 10 imagens** JPEG/PNG/WebP (até 10 MB cada, 40 MB no
@@ -352,7 +371,7 @@ Destaques:
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
-  `user_reports`) e, por fim, as conversas com o assistente (`assistant_messages`,
+  `user_reports`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
   `assistant_conversations`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
   exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
@@ -588,7 +607,13 @@ No cabeçalho, "Nova conversa" limpa o painel (e cancela a resposta em andamento
 a lista paginada (`GET /api/assistant/conversations`, 20 por vez): abrir uma conversa busca
 `GET /api/assistant/conversations/{id}/messages` e monta textos, tabelas e fontes como na primeira
 exibição (respostas com erro ou tempo esgotado mostram só a mensagem de erro gravada); a próxima
-pergunta continua nessa conversa. Renomear (`PATCH`) e excluir (`DELETE`, com confirmação) atualizam
+pergunta continua nessa conversa. Quando o assistente propõe trocar a categoria de uma transação
+(evento `pending_action`), a resposta mostra o cartão `AssistantActionCard`: descrição, data, valor
+(respeitando o modo de ocultar valores), parcelas, categoria de antes e de depois e os botões
+Confirmar e Cancelar (`useConfirmAssistantAction` e `useCancelAssistantAction`), desabilitados
+durante o envio. Depois da decisão o cartão mostra a situação (aplicada, cancelada ou expirada,
+também ao reabrir a conversa); passado o prazo, vira expirado na tela; se a API recusar (`404` ou
+`409`), mostra o motivo. Confirmar recarrega transações, cartões, painel e relatórios. Renomear (`PATCH`) e excluir (`DELETE`, com confirmação) atualizam
 a lista sem recarregar; excluir a conversa aberta leva o painel a uma conversa nova. Cada resposta
 com id tem 👍/👎 (`POST /api/assistant/messages/{id}/feedback`): o 👎 é gravado no clique e abre os
 motivos rápidos e o comentário, ambos opcionais; a avaliação pode ser trocada e aparece marcada ao
@@ -650,9 +675,14 @@ modelo em vez de lançar exceção) e são reunidas pelo `ToolRegistry`; ficam e
 cálculo de `resumo_por_categoria`, totais, diferença absoluta e percentual, no geral e por categoria),
 `fatura_cartao` (`CardInvoiceTool`: fatura aberta ou de um mês de cada cartão, por nome ou parte do
 nome, lida direto do repositório, sem criar fatura nem atualizar status), `listar_categorias`
-(`ListCategoriesTool`: categorias ativas com id e tipo) e `detectar_recorrencias`
+(`ListCategoriesTool`: categorias ativas com id e tipo), `detectar_recorrencias`
 (`DetectRecurrencesTool`: lançamentos com a mesma descrição normalizada em todos os últimos N meses
-completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora). O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
+completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora) e a única
+ferramenta de escrita, `propor_recategorizacao` (`ProposeRecategorizationTool`: recebe o id da
+transação, devolvido por `buscar_transacoes`, e o da categoria, devolvido por `listar_categorias`;
+confere dono, compatibilidade e se a transação pode ser editada, pelas regras de
+`AssistantRecategorization`, e grava só a proposta pendente, sem tocar na transação). A
+confirmação e o cancelamento ficam em `AssistantActionService`. O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
 próprias nem pagamento de fatura). Os validators dos argumentos ficam em `Validators/`.
 Expõe `InternalsVisibleTo` para o projeto de testes.
@@ -706,7 +736,8 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
-| `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
+| `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, cópia dos cartões de confirmação (`ActionProposals`), modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
+| `AssistantPendingAction` | Alteração proposta pelo assistente (hoje só recategorização): resposta e conversa de origem, antes e depois (`AssistantRecategorizationPayload`, com cópia da descrição, data, valor e parcelas), situação (`Pending`, `Confirmed`, `Cancelled`; `Expired` é calculado), prazo `ExpiresAt` de 10 minutos e data da decisão — coleção `assistant_pending_actions`, com índice `userId + status` e TTL parcial (`expiresAt_pending_ttl`) que apaga só a proposta vencida ainda pendente. A resposta guarda a cópia do cartão em `AssistantMessage.ActionProposals` |
 | `AssistantPrompt` | Versão do system prompt do assistente (uma única ativa; global, sem usuário) — coleção `assistant_prompts` |
 | `AssistantSettings` | Documento único (`_id = "global"`) com liga/desliga, modelo, cota diária, teto de custo mensal e limiar de alerta de erro, editado pelo operador (global, sem usuário) — coleção `assistant_settings` |
 
@@ -715,7 +746,8 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `BankConnectionStatus`, `SubscriptionStatus`, `PlanType`, `UserStatus`,
 `OnboardingStrategy`, `InvoiceImportStatus`, `InvoiceImportSourceType`,
 `InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`,
-`AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`.
+`AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
+`AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantTransactionSource`.
 
 ---
 
@@ -781,7 +813,7 @@ Executar: `dotnet test MoneyManager.sln`. O workflow `.github/workflows/dotnet-t
 roda build e testes (.NET 10) em todo push/PR para `main` e `develop`.
 
 **Avaliação do assistente.** `tests/MoneyManager.Assistant.Evals` é um projeto console, incluído
-na solução, mas não é projeto de teste. Ele roda os 30 casos de `cases.json` contra o
+na solução, mas não é projeto de teste. Ele roda os 32 casos de `cases.json` contra o
 `AssistantService` real e grava um relatório (ver `docs/PROJECT_SETUP.md`).
 
 - **Banco:** um próprio (`MoneyManagerEvals`), recriado a cada execução com uma seed

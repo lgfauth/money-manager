@@ -39,8 +39,8 @@ public class SearchTransactionsToolTests
     {
         // Arrange
         _scenario.AddTransaction(UserId, "acc-a", new DateTime(2026, 10, 5), 5000m, TransactionType.Income, "salary", "Salário ACME");
-        _scenario.AddTransaction(UserId, "acc-a", new DateTime(2026, 10, 6), 120m, categoryId: "food", description: "Mercado Bom Preço");
-        _scenario.AddCardPurchase(UserId, "card-a", new DateTime(2026, 10, 7), 45.90m, "food", "IFOOD *Restaurante");
+        var groceries = _scenario.AddTransaction(UserId, "acc-a", new DateTime(2026, 10, 6), 120m, categoryId: "food", description: "Mercado Bom Preço");
+        var purchase = _scenario.AddCardPurchase(UserId, "card-a", new DateTime(2026, 10, 7), 45.90m, "food", "IFOOD *Restaurante");
         // Fora do período
         _scenario.AddTransaction(UserId, "acc-a", new DateTime(2026, 9, 30), 999m, categoryId: "food");
 
@@ -59,6 +59,10 @@ public class SearchTransactionsToolTests
         Assert.Equal("Alimentação", card.GetProperty("categoria").GetString());
         Assert.Equal("despesa", card.GetProperty("movimento").GetString());
         Assert.Equal("2026-10-07", card.GetProperty("data").GetString());
+
+        // O id de cada item é o que propor_recategorizacao recebe
+        Assert.Equal(purchase[0].Id, card.GetProperty("id").GetString());
+        Assert.Contains(Items(result), item => item.GetProperty("id").GetString() == groceries.Id);
     }
 
     [Fact]

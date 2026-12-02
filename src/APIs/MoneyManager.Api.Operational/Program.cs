@@ -87,6 +87,8 @@ builder.Services.AddScoped<IAssistantTool, ComparePeriodsTool>();
 builder.Services.AddScoped<IAssistantTool, CardInvoiceTool>();
 builder.Services.AddScoped<IAssistantTool, ListCategoriesTool>();
 builder.Services.AddScoped<IAssistantTool, DetectRecurrencesTool>();
+// Única ferramenta de escrita: só cria a proposta; quem grava é o IAssistantActionService, na confirmação
+builder.Services.AddScoped<IAssistantTool, ProposeRecategorizationTool>();
 builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 
 // Loop do agente: cliente do SDK próprio, com novas tentativas só para o assistente; cada tentativa
@@ -95,6 +97,7 @@ builder.Services.AddAnthropicAssistantLlmClient(assistantOptions.MaxRetries, Tim
 builder.Services.AddScoped<IAssistantAccessService, AssistantAccessService>();
 builder.Services.AddScoped<IAssistantService, AssistantService>();
 builder.Services.AddScoped<IAssistantConversationService, AssistantConversationService>();
+builder.Services.AddScoped<IAssistantActionService, AssistantActionService>();
 
 // Registro de serviços de assinatura — HttpClient com suporte a certificado mTLS (exigido pelo Banco Central)
 builder.Services.AddHttpClient("efiBank")

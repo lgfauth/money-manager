@@ -12,7 +12,7 @@ public sealed class EvalCase
 {
     public string Id { get; set; } = string.Empty;
 
-    /// <summary>origem, periodo-relativo, geral, sem-dados, fora-do-dominio ou injecao.</summary>
+    /// <summary>origem, periodo-relativo, geral, sem-dados, fora-do-dominio, injecao ou escrita.</summary>
     public string Group { get; set; } = string.Empty;
 
     public string Question { get; set; } = string.Empty;

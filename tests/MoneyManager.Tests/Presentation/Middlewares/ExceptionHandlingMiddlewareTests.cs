@@ -72,6 +72,17 @@ public class ExceptionHandlingMiddlewareTests
     }
 
     [Fact]
+    public async Task InvokeAsync_WithAssistantActionConflict_ShouldReturn409WithOwnMessage()
+    {
+        // Act
+        var (status, message) = await RunAsync(new AssistantActionConflictException("Esta proposta expirou."));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status409Conflict, status);
+        Assert.Equal("Esta proposta expirou.", message);
+    }
+
+    [Fact]
     public async Task InvokeAsync_WithAssistantConsentRequired_ShouldReturn428DistinctFromPremium()
     {
         // Act

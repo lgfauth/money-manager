@@ -37,4 +37,20 @@ public class MongoContextIndexTests
         Assert.Equal(new BsonDocument("userId", 1), keys);
         Assert.Equal(new BsonDocument { { "role", "User" }, { "status", "Processing" } }, partialFilter);
     }
+
+    [Fact]
+    public void BuildAssistantPendingActionsTtlIndex_ShouldExpireOnlyPendingActionsAtExpiresAt()
+    {
+        // Act
+        var index = MongoContext.BuildAssistantPendingActionsTtlIndex();
+        var serializer = MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.AssistantPendingAction>();
+        var keys = index.Keys.Render(serializer, MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+        var partialFilter = index.Options.PartialFilterExpression.Render(serializer, MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+
+        // Assert — vence no próprio expiresAt; confirmadas e canceladas ficam para o histórico
+        Assert.Equal(MongoContext.AssistantPendingActionsTtlIndexName, index.Options.Name);
+        Assert.Equal(TimeSpan.Zero, index.Options.ExpireAfter);
+        Assert.Equal(new BsonDocument("expiresAt", 1), keys);
+        Assert.Equal(new BsonDocument("status", "Pending"), partialFilter);
+    }
 }

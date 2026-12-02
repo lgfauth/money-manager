@@ -348,6 +348,7 @@ public class MongoContext
             AssistantMessageRepository.CollectionName,
             AssistantPromptRepository.CollectionName,
             AssistantSettingsRepository.CollectionName,
+            AssistantPendingActionRepository.CollectionName,
         })
         {
             if (!collectionNames.Contains(name))
@@ -401,7 +402,37 @@ public class MongoContext
             Builders<AssistantPrompt>.IndexKeys.Ascending(p => p.Version),
             new CreateIndexOptions { Unique = true }
         ));
+
+        var pendingActions = _database.GetCollection<AssistantPendingAction>(AssistantPendingActionRepository.CollectionName);
+        // Propostas do usuário por situação (confirmação, cancelamento e exclusão LGPD)
+        await pendingActions.Indexes.CreateOneAsync(new CreateIndexModel<AssistantPendingAction>(
+            Builders<AssistantPendingAction>.IndexKeys
+                .Ascending(a => a.UserId)
+                .Ascending(a => a.Status)
+        ));
+        await pendingActions.Indexes.CreateOneAsync(BuildAssistantPendingActionsTtlIndex());
     }
+
+    /// <summary>Nome do índice TTL das propostas pendentes do assistente.</summary>
+    public const string AssistantPendingActionsTtlIndexName = "expiresAt_pending_ttl";
+
+    /// <summary>
+    /// Índice TTL parcial sobre <c>expiresAt</c>: o MongoDB apaga sozinho a proposta que venceu ainda
+    /// pendente. Confirmadas e canceladas ficam fora do filtro, para o cartão de confirmação mostrar a
+    /// situação ao reabrir a conversa; elas saem com a conversa (retenção) ou com a conta (LGPD).
+    /// </summary>
+    public static CreateIndexModel<AssistantPendingAction> BuildAssistantPendingActionsTtlIndex() =>
+        new(
+            Builders<AssistantPendingAction>.IndexKeys.Ascending(a => a.ExpiresAt),
+            new CreateIndexOptions<AssistantPendingAction>
+            {
+                Name = AssistantPendingActionsTtlIndexName,
+                ExpireAfter = TimeSpan.Zero,
+                PartialFilterExpression = new BsonDocument
+                {
+                    { "status", AssistantPendingActionStatus.Pending.ToString() },
+                },
+            });
 
     /// <summary>Nome do índice que permite uma única pergunta em andamento por usuário.</summary>
     public const string AssistantProcessingIndexName = "userId_processing_unique";

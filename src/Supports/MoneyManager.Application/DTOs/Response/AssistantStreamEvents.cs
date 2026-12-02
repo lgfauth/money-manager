@@ -5,7 +5,8 @@ namespace MoneyManager.Application.DTOs.Response;
 /// <summary>
 /// Evento do streaming (SSE) de uma resposta do assistente. <see cref="EventName"/> é o nome do
 /// evento SSE; o restante vai serializado no <c>data</c>. A ordem é: pares <c>tool_start</c> /
-/// <c>tool_end</c> e trechos <c>text_delta</c>, terminando sempre com um único <c>done</c> ou
+/// <c>tool_end</c> (com um <c>pending_action</c> logo depois do <c>tool_end</c> de uma ferramenta que
+/// propôs uma alteração) e trechos <c>text_delta</c>, terminando sempre com um único <c>done</c> ou
 /// <c>error</c>.
 /// </summary>
 public abstract record AssistantStreamEvent
@@ -28,6 +29,17 @@ public sealed record AssistantToolEndEvent(string ToolUseId, string ToolName, bo
     : AssistantStreamEvent
 {
     public const string Name = "tool_end";
+    [JsonIgnore]
+    public override string EventName => Name;
+}
+
+/// <summary>
+/// Uma ferramenta propôs uma alteração (ex.: trocar a categoria de uma transação). Nada foi gravado:
+/// a interface mostra o cartão de confirmação com o antes e o depois.
+/// </summary>
+public sealed record AssistantPendingActionEvent(string ToolUseId, AssistantPendingActionResponseDto Action) : AssistantStreamEvent
+{
+    public const string Name = "pending_action";
     [JsonIgnore]
     public override string EventName => Name;
 }

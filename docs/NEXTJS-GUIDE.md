@@ -80,7 +80,7 @@ components/
   recurring/
   reports/
   lgpd/
-  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent, conversation list (open/rename/delete) and 👍/👎 feedback
+  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent, conversation list (open/rename/delete), 👍/👎 feedback and the confirmation card of a proposed category change (`assistant-action-card.tsx`)
 config/
   constants.ts      ← app-wide constants (DEFAULT_PAGE_SIZE, DEFAULT_CURRENCY, COLOR_PRESETS)
   currencies.ts     ← supported currencies
@@ -97,7 +97,7 @@ i18n/
 lib/
   api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); buildAuthenticatedRequest/expireSession for streaming calls
   assistant-stream.ts ← SSE reader for the assistant (fetch + ReadableStream, parseSseBlock)
-  assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link, history → panel messages (toChatMessages), conversation date and 👎 reasons
+  assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link, history → panel messages (toChatMessages), confirmation card status (pending past `expiresAt` shows as expired), conversation date and 👎 reasons
   api-errors.ts     ← ApiClientError class + error message extraction
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
@@ -200,7 +200,10 @@ Page / Component → Domain hook → apiClient → Operational API
    state that the stream changes (remaining quota) is updated with `queryClient.setQueryData`, and
    the conversation list (`useInfiniteQuery`) is invalidated at the end of each answer. Reopening a
    conversation fetches its history with `queryClient.fetchQuery` (`staleTime: 0`) and loads it into
-   the store, so the chat keeps a single source for streamed and reopened messages.
+   the store, so the chat keeps a single source for streamed and reopened messages. Mutations that
+   change a message already in the store (confirming or cancelling a proposed change with
+   `useConfirmAssistantAction`/`useCancelAssistantAction`) update it with `updateMessage`; a
+   `404`/`409` answer is shown on the card itself instead of a toast.
 
 #### MoneyManager.Backoffice
 

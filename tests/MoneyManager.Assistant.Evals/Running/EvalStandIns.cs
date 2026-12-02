@@ -13,7 +13,7 @@ public sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
 }
 
 /// <summary>
-/// Sem cota diária, teto de custo nem consentimento: a avaliação faz 30 perguntas seguidas com o
+/// Sem cota diária, teto de custo nem consentimento: a avaliação faz 32 perguntas seguidas com o
 /// mesmo usuário. O resto do <see cref="AssistantService"/> (prompt ativo, loop, ferramentas,
 /// gravação) é o de produção.
 /// </summary>

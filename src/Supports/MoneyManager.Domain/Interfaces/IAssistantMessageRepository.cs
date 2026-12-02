@@ -49,7 +49,7 @@ public interface IAssistantMessageRepository : IRepository<AssistantMessage>
     /// Mensagens (perguntas e respostas, inclusive de conversas excluídas) criadas em
     /// [<paramref name="fromUtc"/>, <paramref name="toUtc"/>), para as métricas do Backoffice, até
     /// <paramref name="limit"/> documentos. Vêm sem conteúdo: sem o texto da pergunta e da resposta,
-    /// sem as tabelas e sem os argumentos e o resumo das chamadas de ferramenta.
+    /// sem as tabelas, sem os cartões de confirmação e sem os argumentos e o resumo das chamadas de ferramenta.
     /// </summary>
     Task<IReadOnlyList<AssistantMessage>> GetForMetricsAsync(DateTime fromUtc, DateTime toUtc, int limit);
 

@@ -2,7 +2,7 @@ import { buildAuthenticatedRequest, expireSession } from "@/lib/api-client";
 import { createApiClientError } from "@/lib/api-errors";
 import type { AssistantStreamEvent } from "@/types/assistant";
 
-const KNOWN_EVENTS = new Set(["tool_start", "tool_end", "text_delta", "done", "error"]);
+const KNOWN_EVENTS = new Set(["tool_start", "tool_end", "pending_action", "text_delta", "done", "error"]);
 
 /**
  * Interpreta um bloco SSE ("event: nome\ndata: json"). Linhas "data:" repetidas são unidas

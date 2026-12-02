@@ -79,7 +79,8 @@ public static class UserDataCollections
         Create<Subscription>("subscriptions", u => u.Subscriptions),
         Create<UserReport>("user_reports", u => u.UserReports),
 
-        // Assistente financeiro: mensagens antes das conversas a que pertencem
+        // Assistente financeiro: propostas e mensagens antes das conversas a que pertencem
+        Create<AssistantPendingAction>("assistant_pending_actions", u => u.AssistantPendingActions),
         Create<AssistantMessage>("assistant_messages", u => u.AssistantMessages),
         Create<AssistantConversation>("assistant_conversations", u => u.AssistantConversations),
     ];

@@ -66,7 +66,8 @@ public class SearchTransactionsTool : AssistantTool<SearchTransactionsToolArgume
         "Use para perguntas como \"quanto gastei no iFood em outubro\", \"quais foram minhas maiores " +
         "compras do mês\" ou \"mostre as transações de mercado da semana passada\". Compras parceladas " +
         "aparecem no mês de cada parcela. Transferências entre contas do próprio usuário e pagamentos de " +
-        "fatura não entram. Para totais por categoria, prefira resumo_por_categoria.";
+        "fatura não entram. Para totais por categoria, prefira resumo_por_categoria. Cada item traz o id " +
+        "usado por propor_recategorizacao.";
 
     protected override string InputSchemaJson => """
         {
@@ -145,6 +146,7 @@ public class SearchTransactionsTool : AssistantTool<SearchTransactionsToolArgume
             totalReceitas = totalIncome,
             itens = listed.Select(item => new
             {
+                id = item.Id,
                 data = AssistantToolFormat.Date(item.Entry.Date),
                 descricao = AssistantToolFormat.Truncate(item.Entry.Description, AssistantToolLimits.MaxDescriptionLength),
                 valor = item.Entry.Amount,

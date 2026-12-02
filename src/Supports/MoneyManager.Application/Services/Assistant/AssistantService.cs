@@ -22,7 +22,9 @@ public interface IAssistantService
     /// (<see cref="AssistantUnavailableException"/>), limites de acesso do
     /// <see cref="IAssistantAccessService"/> (teto de custo, consentimento e cota), conversa
     /// inexistente (<see cref="KeyNotFoundException"/>) e outra pergunta do usuário em andamento
-    /// (<see cref="AssistantQuestionInProgressException"/>). Depois de aberto, falha do modelo,
+    /// (<see cref="AssistantQuestionInProgressException"/>). Durante a resposta, uma ferramenta de
+    /// escrita só cria a proposta pendente (evento <c>pending_action</c>); a gravação é feita por
+    /// <see cref="IAssistantActionService"/> quando o usuário confirma. Depois de aberto, falha do modelo,
     /// timeout e limite de voltas viram evento <c>error</c>; o fim normal é o evento <c>done</c>.
     /// Se o cliente cancelar, a pergunta sai de <c>Processing</c> e o cancelamento é propagado.
     /// </summary>
@@ -38,9 +40,10 @@ public interface IAssistantService
 /// Loop do agente: monta o contexto (prompt ativo, histórico só com texto e ferramentas), chama o
 /// modelo em streaming, executa as ferramentas pedidas (em paralelo) e devolve os resultados até o
 /// modelo responder só com texto, até <see cref="AssistantOptions.MaxIterations"/> voltas ou
-/// <see cref="AssistantOptions.TimeoutSeconds"/> segundos. Emite <c>tool_start</c>, <c>tool_end</c>
-/// e <c>text_delta</c> durante o loop e <c>done</c> ou <c>error</c> no fim. Grava pergunta,
-/// resposta, chamadas de ferramenta, tokens, custo, latência e versão do prompt.
+/// <see cref="AssistantOptions.TimeoutSeconds"/> segundos. Emite <c>tool_start</c>, <c>tool_end</c>,
+/// <c>pending_action</c> (proposta de alteração, que só é gravada quando o usuário confirma) e
+/// <c>text_delta</c> durante o loop e <c>done</c> ou <c>error</c> no fim. Grava pergunta, resposta,
+/// chamadas de ferramenta, cartões de confirmação, tokens, custo, latência e versão do prompt.
 /// </summary>
 public class AssistantService : IAssistantService
 {
@@ -186,6 +189,7 @@ public class AssistantService : IAssistantService
         answer.ErrorCode = outcome.ErrorCode;
         answer.ToolCalls = outcome.ToolCalls;
         answer.DisplayBlocks = outcome.DisplayBlocks;
+        answer.ActionProposals = outcome.ActionProposals;
         answer.InputTokens = outcome.Usage.InputTokens;
         answer.OutputTokens = outcome.Usage.OutputTokens;
         answer.CacheCreationInputTokens = outcome.Usage.CacheCreationInputTokens;
@@ -269,7 +273,7 @@ public class AssistantService : IAssistantService
         var outcome = new LoopOutcome();
         var answerText = new AnswerTextStream(OutOfDomainMarker);
         var messages = new List<LlmMessage>(history) { LlmMessage.UserText(question) };
-        var toolContext = new ToolContext(loop.UserId);
+        var toolContext = new ToolContext(loop.UserId) { ConversationId = loop.ConversationId, MessageId = loop.MessageId };
         var systemContext = BuildSystemContext();
         var tools = _toolRegistry.GetDefinitions();
 
@@ -420,6 +424,15 @@ public class AssistantService : IAssistantService
             }
 
             await loop.Writer.WriteAsync(new AssistantToolEndEvent(toolUse.Id, toolUse.Name, !result.IsError, display), cancellationToken);
+
+            // Proposta de alteração: o cartão de confirmação é gravado na resposta para reabrir igual
+            if (!result.IsError && result.PendingAction is not null)
+            {
+                outcome.ActionProposals.Add(AssistantActionService.ToProposal(result.PendingAction));
+                var action = AssistantActionService.Map(result.PendingAction, _timeProvider.GetUtcNow().UtcDateTime);
+                await loop.Writer.WriteAsync(new AssistantPendingActionEvent(toolUse.Id, action), cancellationToken);
+            }
+
             blocks.Add(new LlmToolResultBlock(toolUse.Id, result.ModelContent, result.IsError));
         }
 
@@ -509,6 +522,7 @@ public class AssistantService : IAssistantService
         public AssistantTokenUsage Usage { get; set; }
         public List<AssistantToolCall> ToolCalls { get; } = [];
         public List<AssistantDisplayBlock> DisplayBlocks { get; } = [];
+        public List<AssistantActionProposal> ActionProposals { get; } = [];
         public AssistantMessageStatus Status { get; private set; }
         public string? ErrorCode { get; private set; }
         public string Content { get; private set; } = string.Empty;

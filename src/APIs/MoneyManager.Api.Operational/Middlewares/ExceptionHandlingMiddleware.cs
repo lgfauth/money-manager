@@ -55,6 +55,7 @@ public class ExceptionHandlingMiddleware
         AssistantConsentRequiredException => StatusCodes.Status428PreconditionRequired,
         AssistantQuotaExceededException => StatusCodes.Status429TooManyRequests,
         AssistantQuestionInProgressException => StatusCodes.Status409Conflict,
+        AssistantActionConflictException => StatusCodes.Status409Conflict,
         _ => StatusCodes.Status500InternalServerError
     };
 

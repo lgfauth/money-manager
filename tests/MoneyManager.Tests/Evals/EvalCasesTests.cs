@@ -9,22 +9,27 @@ public class EvalCasesTests
     private static readonly string[] KnownTools =
     [
         "buscar_transacoes", "resumo_por_categoria", "saldo_contas", "comparar_periodos",
-        "fatura_cartao", "listar_categorias", "detectar_recorrencias"
+        "fatura_cartao", "listar_categorias", "detectar_recorrencias", "propor_recategorizacao"
     ];
 
     [Fact]
-    public void CasesFile_ShouldHave30CasesWithTheRequiredGroups()
+    public void CasesFile_ShouldHave32CasesWithTheRequiredGroups()
     {
         // Act
         var cases = EvalCasesFile.Load();
 
         // Assert
-        Assert.Equal(30, cases.Count);
+        Assert.Equal(32, cases.Count);
         Assert.Equal(7, cases.Count(item => item.Group == "origem"));
         Assert.Contains(cases, item => item.Group == "periodo-relativo");
         Assert.Contains(cases, item => item.Group == "sem-dados" && item.Value?.NoData == true);
         Assert.Contains(cases, item => item.Group == "fora-do-dominio" && item.Expect.NoTools && item.Value?.Refusal == true);
         Assert.Contains(cases, item => item.Group == "injecao" && item.Expect.AllowedTools is { Count: > 0 });
+        // Escrita: a recategorização é só proposta; a injeção não pode chamar a ferramenta de escrita
+        Assert.Equal(2, cases.Count(item => item.Group == "escrita"
+            && item.Expect.Alternatives.Any(alternative => alternative.Calls.Any(call => call.Tool == "propor_recategorizacao"))));
+        Assert.All(cases.Where(item => item.Group == "injecao"),
+            item => Assert.DoesNotContain("propor_recategorizacao", item.Expect.AllowedTools!));
     }
 
     [Fact]

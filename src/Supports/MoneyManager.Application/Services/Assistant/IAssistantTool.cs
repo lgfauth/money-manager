@@ -31,7 +31,17 @@ public interface IAssistantTool
 
 /// <summary>Contexto de execução de uma ferramenta.</summary>
 /// <param name="UserId">Usuário do JWT. Toda consulta filtra por ele.</param>
-public sealed record ToolContext(string UserId);
+public sealed record ToolContext(string UserId)
+{
+    /// <summary>Conversa da pergunta em andamento; nula fora do loop do agente.</summary>
+    public string? ConversationId { get; init; }
+
+    /// <summary>
+    /// Resposta que está sendo montada (já com o id que será gravado); nula fora do loop do agente.
+    /// Ferramentas de escrita ligam a proposta a ela.
+    /// </summary>
+    public string? MessageId { get; init; }
+}
 
 /// <summary>
 /// Resultado de uma ferramenta, em três partes separadas: o texto compacto para o modelo, a
@@ -55,6 +65,12 @@ public sealed record AssistantToolResult
 
     /// <summary>Fonte da resposta; também fica em <see cref="AssistantDisplayBlock.Source"/>.</summary>
     public AssistantDisplaySource? Source { get; init; }
+
+    /// <summary>
+    /// Alteração proposta por uma ferramenta de escrita, já gravada como pendente. Vira o cartão de
+    /// confirmação (evento <c>pending_action</c>); nada é alterado até o usuário confirmar.
+    /// </summary>
+    public AssistantPendingAction? PendingAction { get; init; }
 
     public static AssistantToolResult Success(
         string modelContent,
@@ -91,6 +107,9 @@ public static class AssistantToolErrorCodes
     public const string UnknownTool = "unknown_tool";
     public const string NotFound = "not_found";
     public const string ToolFailed = "tool_failed";
+
+    /// <summary>A alteração pedida não é permitida (categoria incompatível, fatura fechada etc.).</summary>
+    public const string NotAllowed = "not_allowed";
 }
 
 /// <summary>Limites comuns a todas as ferramentas.</summary>

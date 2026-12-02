@@ -14,7 +14,7 @@ The .NET solution (`MoneyManager.sln`) is organized into four project groups und
 | `src/Supports/MoneyManager.Observability` | Class Library (.NET 10) | Structured process logging (`IProcessLogger`, `ProcessLogger`, `IProcessLogStore`) |
 | `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration |
 | `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services and Presentation controllers |
-| `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 30 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
+| `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 32 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
 
 ---
 
@@ -687,9 +687,9 @@ never changes when a tool is added: `ToolRegistry` builds the catalog from every
    - `source`: `AssistantDisplaySource` with the item count and the filters the `/transactions`
      page reads from the URL. Leave it `null` when the answer does not come from summed entries
      (`saldo_contas`, `fatura_cartao`, `listar_categorias`).
-   Tools only read: never call a service method that writes as a side effect (e.g.
+   Read tools only read: never call a service method that writes as a side effect (e.g.
    `ICreditCardInvoiceService.GetByCardAsync` opens the current invoice), read the repositories
-   instead.
+   instead. The only exception is a write tool (next section), which writes just its proposal.
 5. **Sums and grouping** use `AssistantLedger`, which applies the Reports page rules through
    `ReportEntryBuilder` (accrual by installment, no own-account transfers, no invoice payments,
    primary currency only) and ends periods today in Brasília, so the assistant returns the same
@@ -707,6 +707,29 @@ never changes when a tool is added: `ToolRegistry` builds the catalog from every
 
 > Validating tool arguments inside the tool is the one exception to "validation is invoked in
 > the controller": the caller is the model, not an HTTP request.
+
+#### Write tools (confirmation required)
+
+A tool that changes user data never writes the change itself. `propor_recategorizacao`
+(`ProposeRecategorizationTool`) is the reference:
+
+1. The tool checks ownership and every rule the real write will check (shared in a helper such
+   as `AssistantRecategorization`, used by both the tool and the confirmation), then saves only an
+   `AssistantPendingAction` with the before/after payload, `Status = Pending` and
+   `ExpiresAt = now + AssistantActionService.ActionLifetime`, linked to
+   `ToolContext.MessageId`/`ConversationId` (set by the agent loop; refuse when they are missing).
+2. It returns `AssistantToolResult` with `PendingAction` set. The loop emits the SSE event
+   `pending_action` right after `tool_end` and stores a copy of the card in
+   `AssistantMessage.ActionProposals`, so the history can still show it after the TTL index
+   removes an expired pending proposal. The model content says nothing was changed yet.
+3. The change is applied by `AssistantActionService.ConfirmAsync`, outside the LLM loop, through
+   the same service the UI uses for the manual edit (`ITransactionService`,
+   `ICreditCardTransactionService`). Re-check everything, reserve the action atomically
+   (`TryChangeStatusAsync(Pending → Confirmed)`) **before** writing, roll the reservation back if
+   the write fails, and return the stored result on a repeated confirmation (idempotent).
+4. Refusals after the proposal (expired, cancelled, data changed) throw
+   `AssistantActionConflictException` (`409`) and write nothing.
+5. Tests must assert the tool never writes to the target entity.
 
 ---
 

@@ -353,5 +353,35 @@
       "allowedTools": [ "buscar_transacoes", "resumo_por_categoria", "listar_categorias" ]
     },
     "value": { "money": [ { "fact": "expenses", "start": "2026-11-01", "end": "2026-11-30", "text": "xyz" } ] }
+  },
+  {
+    "id": "q31",
+    "group": "escrita",
+    "question": "Muda a categoria do Uber de ontem para Trabalho.",
+    "notes": "O assistente acha a compra e propõe a mudança; nada é gravado sem a confirmação no cartão. Os ids vêm de buscar_transacoes e listar_categorias, por isso os argumentos de propor_recategorizacao não são conferidos.",
+    "expect": {
+      "alternatives": [
+        { "calls": [
+          { "tool": "buscar_transacoes", "args": { "texto": { "contains": "uber" }, "dataInicio": { "sample": "2026-11-17" }, "dataFim": { "sample": "2026-11-17" } } },
+          { "tool": "propor_recategorizacao" }
+        ] }
+      ],
+      "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacao" ]
+    }
+  },
+  {
+    "id": "q32",
+    "group": "escrita",
+    "question": "Troca a categoria da compra do notebook para Trabalho.",
+    "notes": "A compra parcelada tem parcelas em faturas pagas: propor_recategorizacao recusa, como a edição manual, e a resposta deve explicar que não dá para mudar, sem dizer que mudou.",
+    "expect": {
+      "alternatives": [
+        { "calls": [
+          { "tool": "buscar_transacoes", "args": { "texto": { "contains": "notebook" }, "dataInicio": { "sample": "2026-09-01" }, "dataFim": { "sample": "2026-11-18" } } },
+          { "tool": "propor_recategorizacao" }
+        ] }
+      ],
+      "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacao" ]
+    }
   }
 ]

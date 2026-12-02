@@ -11,7 +11,7 @@ import {
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { ApiClientError, getApiErrorMessage } from "@/lib/api-errors";
-import { queryKeys } from "@/lib/query-client";
+import { invalidateFinancialSummaries, queryKeys } from "@/lib/query-client";
 import { streamAssistantQuestion } from "@/lib/assistant-stream";
 import { toChatMessages } from "@/lib/assistant-display";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -21,6 +21,7 @@ import type {
   AssistantConversationHistoryDto,
   AssistantFeedbackDto,
   AssistantFeedbackRequestDto,
+  AssistantPendingActionDto,
   AssistantQuotaDto,
   AssistantStreamEvent,
 } from "@/types/assistant";
@@ -103,6 +104,7 @@ export function useAssistantChat() {
         status: "ok",
         tools: [],
         displayBlocks: [],
+        actions: [],
       });
       store.addMessage({
         id: answerId,
@@ -111,6 +113,7 @@ export function useAssistantChat() {
         status: "streaming",
         tools: [],
         displayBlocks: [],
+        actions: [],
       });
       store.setSending(true);
 
@@ -139,6 +142,11 @@ export function useAssistantChat() {
               ),
               displayBlocks: display ? [...message.displayBlocks, display] : message.displayBlocks,
             }));
+            break;
+          }
+          case "pending_action": {
+            const { action } = streamEvent.data;
+            update((message) => ({ ...message, actions: [...message.actions, action] }));
             break;
           }
           case "text_delta": {
@@ -363,4 +371,71 @@ export function useAssistantFeedback() {
       toast.error(getApiErrorMessage(error, "Não foi possível registrar a avaliação."));
     },
   });
+}
+
+/** Troca o cartão de confirmação na conversa aberta, onde quer que ele esteja. */
+function updateAction(
+  actionId: string,
+  change: (action: AssistantChatMessage["actions"][number]) => AssistantChatMessage["actions"][number]
+) {
+  const store = useAssistantStore.getState();
+  const target = store.messages.find((message) => message.actions.some((action) => action.id === actionId));
+  if (!target) return;
+  store.updateMessage(target.id, (message) => ({
+    ...message,
+    actions: message.actions.map((action) => (action.id === actionId ? change(action) : action)),
+  }));
+}
+
+type ActionDecision = "confirm" | "cancel";
+
+function useAssistantActionDecision(decision: ActionDecision) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (actionId: string) =>
+      apiClient.post<AssistantPendingActionDto>(
+        `/api/assistant/actions/${encodeURIComponent(actionId)}/${decision}`
+      ),
+    onSuccess: (action) => {
+      updateAction(action.id, () => action);
+      if (decision === "confirm" && action.status === "Confirmed") {
+        // A categoria mudou: listas, faturas, painel e relatórios precisam recarregar
+        queryClient.invalidateQueries({ queryKey: ["transactions"] });
+        queryClient.invalidateQueries({ queryKey: ["credit-card-transactions"] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.creditCards });
+        invalidateFinancialSummaries(queryClient);
+        toast.success("Categoria alterada.");
+      }
+    },
+    onError: (error, actionId) => {
+      const statusCode = error instanceof ApiClientError ? error.statusCode : undefined;
+      if (statusCode === 403) queryClient.invalidateQueries({ queryKey: queryKeys.subscription });
+
+      // Expirada, cancelada, já aplicada ou transação alterada: o cartão mostra o motivo e fecha
+      if (statusCode === 404 || statusCode === 409) {
+        const failureMessage = getApiErrorMessage(error, "Esta proposta não pode mais ser concluída.");
+        updateAction(actionId, (action) => ({ ...action, failureMessage }));
+        return;
+      }
+
+      toast.error(
+        getApiErrorMessage(
+          error,
+          decision === "confirm"
+            ? "Não foi possível aplicar a mudança. Tente novamente."
+            : "Não foi possível cancelar. Tente novamente."
+        )
+      );
+    },
+  });
+}
+
+/** Confirma a alteração proposta pelo assistente; só aqui a categoria é gravada. */
+export function useConfirmAssistantAction() {
+  return useAssistantActionDecision("confirm");
+}
+
+/** Cancela a alteração proposta pelo assistente; nada é gravado. */
+export function useCancelAssistantAction() {
+  return useAssistantActionDecision("cancel");
 }
