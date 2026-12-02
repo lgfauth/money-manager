@@ -10,9 +10,9 @@ using MoneyManager.Application.Services.Assistant;
 namespace MoneyManager.Api.Administration.Controllers;
 
 /// <summary>
-/// Configurações e versões do system prompt do assistente financeiro (especificação 009). Leitura
-/// para qualquer papel; alteração só para Admin, sempre com registro de auditoria (valor anterior e
-/// novo; do prompt, só a versão, nunca o conteúdo).
+/// Dashboard, configurações e versões do system prompt do assistente financeiro (especificação 009).
+/// Leitura para qualquer papel; alteração só para Admin, sempre com registro de auditoria (valor
+/// anterior e novo; do prompt, só a versão, nunca o conteúdo).
 /// </summary>
 [ApiController]
 [Route("api/admin/assistant")]
@@ -23,28 +23,115 @@ public sealed class AdminAssistantController : ControllerBase
     public const string SettingsUpdateAction = "assistant/settings/update";
     public const string PromptCreateAction = "assistant/prompts/create";
     public const string PromptActivateAction = "assistant/prompts/activate";
+    public const string MessageViewAction = "assistant/messages/view";
 
     private readonly IAssistantAdminService _adminService;
+    private readonly IAssistantMetricsService _metricsService;
+    private readonly IAssistantMessageExplorerService _explorerService;
     private readonly IValidator<AssistantSettingsUpdateRequestDto> _settingsValidator;
     private readonly IValidator<AssistantPromptCreateRequestDto> _promptValidator;
+    private readonly IValidator<AssistantMetricsRequestDto> _metricsValidator;
+    private readonly IValidator<AssistantAdminMessageListRequestDto> _messageListValidator;
     private readonly AdminAuditService _auditService;
     private readonly ILogger<AdminAssistantController> _logger;
 
     public AdminAssistantController(
         IAssistantAdminService adminService,
+        IAssistantMetricsService metricsService,
+        IAssistantMessageExplorerService explorerService,
         IValidator<AssistantSettingsUpdateRequestDto> settingsValidator,
         IValidator<AssistantPromptCreateRequestDto> promptValidator,
+        IValidator<AssistantMetricsRequestDto> metricsValidator,
+        IValidator<AssistantAdminMessageListRequestDto> messageListValidator,
         AdminAuditService auditService,
         ILogger<AdminAssistantController> logger)
     {
         _adminService = adminService;
+        _metricsService = metricsService;
+        _explorerService = explorerService;
         _settingsValidator = settingsValidator;
         _promptValidator = promptValidator;
+        _metricsValidator = metricsValidator;
+        _messageListValidator = messageListValidator;
         _auditService = auditService;
         _logger = logger;
     }
 
     private string OperatorUsername => User.Identity?.Name ?? "unknown";
+
+    /// <summary>
+    /// KPIs, séries e alertas do assistente (<c>from</c> e <c>to</c> em datas de Brasília, com os dois
+    /// dias incluídos; <c>granularity</c> day ou week). Sem datas, os últimos 30 dias.
+    /// </summary>
+    [HttpGet("metrics")]
+    public async Task<ActionResult<AssistantMetricsResponseDto>> GetMetrics([FromQuery] AssistantMetricsRequestDto request)
+    {
+        var validation = await _metricsValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return BadRequest(new { message = "Período inválido", errors = validation.Errors.Select(e => e.ErrorMessage) });
+
+        return Ok(await _metricsService.GetMetricsAsync(request));
+    }
+
+    /// <summary>Chamadas, taxa de erro, duração média e satisfação por ferramenta no período.</summary>
+    [HttpGet("tools/metrics")]
+    public async Task<ActionResult<AssistantToolMetricsResponseDto>> GetToolMetrics([FromQuery] AssistantMetricsRequestDto request)
+    {
+        var validation = await _metricsValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return BadRequest(new { message = "Período inválido", errors = validation.Errors.Select(e => e.ErrorMessage) });
+
+        return Ok(await _metricsService.GetToolMetricsAsync(request));
+    }
+
+    /// <summary>
+    /// Explorador: respostas do assistente filtradas por avaliação, status, ferramenta, usuário e
+    /// período, paginadas e sem conteúdo (qualquer papel).
+    /// </summary>
+    [HttpGet("messages")]
+    public async Task<ActionResult<PagedResultDto<AssistantAdminMessageItemDto>>> GetMessages([FromQuery] AssistantAdminMessageListRequestDto request)
+    {
+        var validation = await _messageListValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return BadRequest(new { message = "Filtros inválidos", errors = validation.Errors.Select(e => e.ErrorMessage) });
+
+        return Ok(await _explorerService.GetMessagesAsync(request));
+    }
+
+    /// <summary>
+    /// Detalhe com o conteúdo da conversa (Operator ou Admin). Toda abertura grava auditoria com o
+    /// operador, o usuário dono da mensagem e o id da mensagem; o conteúdo não vai para a auditoria.
+    /// </summary>
+    [HttpGet("messages/{id}")]
+    [Authorize(Policy = AdminPolicies.Operator)]
+    public async Task<ActionResult<AssistantAdminMessageDetailDto>> GetMessage(string id)
+    {
+        var parameters = new { messageId = id };
+
+        try
+        {
+            var detail = await _explorerService.GetMessageDetailAsync(id);
+            await _auditService.RecordAsync(
+                action: MessageViewAction,
+                operatorUsername: OperatorUsername,
+                targetUserId: detail.UserId,
+                parameters: parameters,
+                isSuccess: true,
+                result: new { detail.ConversationId, detail.Status, toolCalls = detail.ToolCalls.Count });
+
+            return Ok(detail);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            await _auditService.RecordAsync(
+                MessageViewAction, OperatorUsername, AuditTarget, parameters, isSuccess: false, result: null, errorMessage: ex.Message);
+            return NotFound(new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return await FailAsync(ex, MessageViewAction, parameters, "Erro ao abrir a mensagem do assistente");
+        }
+    }
 
     [HttpGet("settings")]
     public async Task<ActionResult<AssistantSettingsResponseDto>> GetSettings()

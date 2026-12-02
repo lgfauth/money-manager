@@ -7,7 +7,7 @@ The monorepo contains two Next.js applications under `src/Frontends/`:
 | Project | Path | Purpose | Next.js | React |
 |---|---|---|---|---|
 | **MoneyManager.Web** | `src/Frontends/MoneyManager.Web` | User-facing personal finance app (transactions, budgets, accounts, credit cards, reports, settings, PWA) | 16.4.3 | 19.1 |
-| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, assistant settings) | 16.4.3 | 19.2 |
+| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, assistant dashboard and settings) | 16.4.3 | 19.2 |
 
 ### Key differences between the two apps
 
@@ -20,6 +20,7 @@ The monorepo contains two Next.js applications under `src/Frontends/`:
 | Form handling | `react-hook-form` + Zod | Controlled inputs only |
 | Auth mechanism | JWT in `sessionStorage` + httpOnly cookie | httpOnly cookie (server-side only) |
 | Complexity | Full feature-rich app | Minimal operational tool |
+| Charts | Recharts wrappers in `components/charts/` | Recharts only on the assistant Dashboard (`components/assistant/assistant-charts.tsx`) |
 
 ---
 
@@ -136,6 +137,10 @@ app/
     documents/      ← list + documents/[slug] Markdown editor
     subscriptions/
     assistant/
+      layout.tsx    ← Dashboard / Configurações tabs (no chart import here)
+      page.tsx      ← assistant Dashboard: period filter (7/30/90 days or custom, Brasília dates), KPIs vs previous period, alerts, charts, per-tool table, latest 👎 with comment (links to the detail)
+      conversations/ ← answer explorer: combinable filters, pagination, user id + masked e-mail, no content
+        [id]/       ← answer detail with content (Operator; each opening is audited by the API; 403 explained to Viewer)
       settings/     ← assistant on/off, model, quota, cost cap and system prompt versions
   api/              ← Next.js API routes
     login/          ← sets the admin auth cookie
@@ -146,6 +151,9 @@ app/
   globals.css
 components/
   logout-button.tsx
+  assistant/
+    assistant-tabs.tsx   ← tabs of the assistant section: Dashboard, Conversas, Configurações (usePathname; subpages keep their tab active)
+    assistant-charts.tsx ← Recharts charts of the Dashboard; the only Backoffice file that imports recharts
 lib/
   admin-api.ts      ← fetch helpers for the admin API (request, postJson, putJson)
   admin-auth.ts     ← auth token helpers (httpOnly cookie, no JS access)
@@ -215,10 +223,15 @@ Page component → admin-api.ts → /api/proxy → Admin API
    checked-in `railway.admin.toml` sets this build
    argument from `ADMIN_API_URL`; review this limitation when deploying. The login
    route still uses `ADMIN_API_URL` server-side.
-5. `postJson` and `putJson` throw `AdminApiError` (an `Error` with the HTTP `status`, same message as
-   before) for non-OK responses other than 401, so a page can react to a specific status — e.g. the
+5. `request` (GET), `postJson` and `putJson` throw `AdminApiError` (an `Error` with the HTTP
+   `status`, same message as before) for non-OK responses other than 401, so a page can react to a
+   specific status — e.g. the assistant message detail explains a 403 to Viewer and a 404, and the
    orphan user-data cleanup in `financial-maintenance` shows "Somente Admin pode executar a limpeza"
    on 403, and `assistant/settings` tells read-only roles that only Admin can change the assistant.
+6. **Charts.** The Backoffice uses **recharts** only on the assistant Dashboard. Import it only from
+   `components/assistant/assistant-charts.tsx`, which only `app/(secure)/assistant/page.tsx` uses,
+   so the package stays out of the bundle of the other pages (do not import it in a layout). Other
+   pages keep plain CSS cards and tables.
 
 ---
 

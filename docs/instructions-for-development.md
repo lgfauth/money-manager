@@ -102,7 +102,8 @@ projetos Next.js independentes, cada um consumindo apenas a sua respectiva API.
 
 **Backoffice (administração)** — Next.js 16, React 19, TypeScript 5:
 propositalmente minimalista, praticamente sem dependências de UI externas, com
-`@uiw/react-md-editor` para edição de documentos legais em Markdown.
+`@uiw/react-md-editor` para edição de documentos legais em Markdown e `recharts` só nos gráficos do
+Dashboard do assistente.
 
 ---
 
@@ -402,8 +403,52 @@ Destaques:
   exigem `reason` com pelo menos 10 caracteres e gravam auditoria com o alvo `all`. A execução é
   interrompida se nenhum usuário for lido. Em produção, executar só após conferir a simulação e
   fazer backup.
-- **Assistente financeiro** (`AdminAssistantController` → `AssistantAdminService`, na
-  Application; especificação 009) — `GET` e `PUT /api/admin/assistant/settings` (liga/desliga,
+- **Assistente financeiro** (`AdminAssistantController` → `AssistantAdminService`,
+  `AssistantMetricsService` e `AssistantMessageExplorerService`, na Application; especificação 009).
+  - **Dashboard** (`GET /api/admin/assistant/metrics` e `GET /api/admin/assistant/tools/metrics`,
+    política `AdminViewer`):
+    - **Período:** `from` e `to` em datas de Brasília, com os dois dias incluídos; sem datas,
+      os últimos 30 dias. `AssistantMetricsRequestValidator` exige as duas datas ou nenhuma,
+      início até o fim, no máximo 366 dias e `granularity` `day` ou `week`.
+    - **Leitura:** as mensagens do período e do período anterior de mesmo tamanho vêm por
+      `GetForMetricsAsync`, sem conteúdo (sem pergunta, resposta, tabelas, argumentos ou resumo
+      das ferramentas), até 100.000 por consulta. Acima disso, a resposta vem com
+      `isTruncated`.
+    - **KPIs** (calculados em memória):
+      - perguntas: mensagens do usuário;
+      - usuários ativos;
+      - satisfação: 👍 / (👍 + 👎) e taxa de respostas avaliadas;
+      - taxa de erro: perguntas `Error` ou `Timeout` / perguntas;
+      - latência p50 e p95, pela posição mais próxima, sobre `LatencyMs` das respostas;
+      - custo total e médio por pergunta;
+      - iterações médias.
+    - **Mais dados:** séries por dia ou semana (de segunda a domingo), satisfação por versão do
+      prompt, os 10 últimos 👎 com comentário e uma tabela por ferramenta (chamadas, erros,
+      duração média e satisfação das respostas que a usaram).
+    - **Alertas:**
+      - teto de custo: gasto do mês em Brasília ≥ `MonthlyCostCapUsd`;
+      - taxa de erro: taxa do dia > `ErrorAlertThresholdPercent`, com pelo menos 5 perguntas no
+        dia.
+  - **Explorador de conversas:**
+    - **Lista** (`GET /api/admin/assistant/messages`, política `AdminViewer`): respostas do
+      assistente, inclusive de conversas excluídas.
+      - Filtros combináveis: avaliação (`up`, `down`, `none`), status, ferramenta, usuário e
+        período em datas de Brasília. `AssistantAdminMessageListValidator` valida os valores
+        conhecidos, o id do usuário, o período e a página de 1 a 100.
+      - Ordem: da mais recente para a mais antiga, com desempate pelo id, para a paginação ser
+        estável.
+      - Sem conteúdo: a projeção de `GetAnswersForAdminAsync` tira pergunta, resposta, tabelas,
+        argumentos, resumo e comentário.
+      - Usuário pelo id e pelo e-mail mascarado (`MaskEmail`: duas letras, `***` e o domínio).
+    - **Detalhe** (`GET /api/admin/assistant/messages/{id}`, política `AdminOperator`):
+      - mostra a pergunta (a última do usuário na conversa até a resposta), cada chamada de
+        ferramenta (argumentos, resumo, duração e erro), a resposta, tokens, custo, modelo,
+        versão do prompt e a avaliação;
+      - id que não é de uma resposta → `404`;
+      - toda abertura grava a auditoria `assistant/messages/view`, com o operador, o usuário dono
+        (alvo) e o id da mensagem. Tentativas sem sucesso também, com o alvo `assistant`. O
+        conteúdo nunca vai para a auditoria.
+  - **Configurações e prompts:** `GET` e `PUT /api/admin/assistant/settings` (liga/desliga,
   modelo, cota diária, teto de custo mensal e limiar de alerta de erro; o `GET` traz também
   `availableModels`), `GET` e `POST /api/admin/assistant/prompts` (lista as versões do system
   prompt e cria a próxima, desativada) e `POST /api/admin/assistant/prompts/{version}/activate`
@@ -557,8 +602,22 @@ grupo `(secure)`, `login` e rotas `api` (`login`, `logout` e o proxy
 disparo manual de workers), Auditoria, Documentos (editor Markdown), Erros e
 latência, Manutenção financeira (inclui a seção "Dados órfãos de contas excluídas": simulação
 obrigatória com o mesmo motivo antes de habilitar a exclusão, confirmação com o total e
-recomendação de backup), Assinaturas e Assistente → Configurações (`/assistant/settings`:
-liga/desliga, modelo, cota, teto e limiar; lista, criação e ativação de versões do prompt). Autenticação com JWT de sessão curta
+recomendação de backup), Assinaturas e Assistente.
+
+- **Assistente → Dashboard** (`/assistant`):
+  - filtro de 7, 30 ou 90 dias ou personalizado, em datas de Brasília, agrupado por dia ou semana;
+  - KPIs com a variação em relação ao período anterior;
+  - alertas de teto de custo e de taxa de erro;
+  - gráficos com **recharts**, carregados só nesta página: perguntas com usuários ativos,
+    satisfação por dia e por versão do prompt, custo;
+  - tabela por ferramenta e últimos 👎 com comentário, com link para o detalhe.
+- **Assistente → Conversas** (`/assistant/conversations`):
+  - lista com filtros (avaliação, status, ferramenta, ID do usuário e período) e paginação;
+  - clicar no usuário filtra as respostas dele;
+  - o detalhe (`/assistant/conversations/[id]`) exige Operator e avisa que a abertura fica na
+    auditoria. Para Viewer, a tela explica o `403`.
+- **Assistente → Configurações** (`/assistant/settings`): liga/desliga, modelo, cota, teto e
+  limiar; lista, criação e ativação de versões do prompt. Autenticação com JWT de sessão curta
 (~15 min) e sem dependências de componentes de UI externos.
 
 ---

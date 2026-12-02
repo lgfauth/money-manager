@@ -23,6 +23,17 @@ function resolvePath(path: string): string {
   return path;
 }
 
+// Erro HTTP de uma chamada à API, com o status para tratar casos como 403 e 404 (mesma mensagem de antes)
+export class AdminApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
 async function request<T>(path: string): Promise<T> {
   const token = getAdminToken();
   const response = await fetch(`${API_URL}${resolvePath(path)}`, {
@@ -41,21 +52,10 @@ async function request<T>(path: string): Promise<T> {
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `HTTP ${response.status}`);
+    throw new AdminApiError(text || `HTTP ${response.status}`, response.status);
   }
 
   return response.json() as Promise<T>;
-}
-
-// Erro HTTP de uma chamada POST, com o status para tratar casos como 403 (mesma mensagem de antes)
-export class AdminApiError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-  ) {
-    super(message);
-    this.name = "AdminApiError";
-  }
 }
 
 async function postJson<TResponse, TBody>(path: string, body: TBody): Promise<TResponse> {
@@ -562,6 +562,227 @@ export async function activateAssistantPrompt(version: number): Promise<Activate
     `/api/admin/assistant/prompts/${version}/activate`,
     {},
   );
+}
+
+// ── Assistente: Dashboard ─────────────────────────────────────────────────────
+
+export type AssistantMetricsGranularity = "day" | "week";
+
+// Datas de Brasília ("AAAA-MM-DD"), com os dois dias incluídos.
+export type AssistantMetricsPeriod = {
+  from: string;
+  to: string;
+};
+
+// Taxas de 0 a 1; nulas quando não há base (a tela mostra "—").
+export type AssistantKpis = {
+  questions: number;
+  activeUsers: number;
+  answers: number;
+  ratedAnswers: number;
+  thumbsUp: number;
+  thumbsDown: number;
+  satisfaction: number | null;
+  ratedRate: number | null;
+  errors: number;
+  errorRate: number | null;
+  latencyP50Ms: number | null;
+  latencyP95Ms: number | null;
+  totalCostUsd: number;
+  averageCostUsd: number | null;
+  averageIterations: number | null;
+};
+
+export type AssistantMetricsPoint = {
+  date: string;
+  questions: number;
+  activeUsers: number;
+  errors: number;
+  thumbsUp: number;
+  thumbsDown: number;
+  satisfaction: number | null;
+  costUsd: number;
+};
+
+export type AssistantPromptSatisfaction = {
+  promptVersion: number | null;
+  answers: number;
+  thumbsUp: number;
+  thumbsDown: number;
+  satisfaction: number | null;
+};
+
+export type AssistantNegativeFeedback = {
+  messageId: string;
+  conversationId: string;
+  answeredAt: string;
+  ratedAt: string;
+  reason: string | null;
+  comment: string;
+  promptVersion: number | null;
+};
+
+export type AssistantAlert = {
+  code: "cost_cap_reached" | "error_rate_high" | string;
+  message: string;
+};
+
+export type AssistantMetricsStatus = {
+  monthCostUsd: number;
+  monthlyCostCapUsd: number;
+  todayQuestions: number;
+  todayErrors: number;
+  errorAlertThresholdPercent: number;
+};
+
+export type AssistantMetrics = {
+  period: AssistantMetricsPeriod;
+  previousPeriod: AssistantMetricsPeriod;
+  granularity: AssistantMetricsGranularity;
+  current: AssistantKpis;
+  previous: AssistantKpis;
+  series: AssistantMetricsPoint[];
+  byPromptVersion: AssistantPromptSatisfaction[];
+  recentNegativeFeedback: AssistantNegativeFeedback[];
+  status: AssistantMetricsStatus;
+  alerts: AssistantAlert[];
+  isTruncated: boolean;
+};
+
+export type AssistantToolMetrics = {
+  toolName: string;
+  calls: number;
+  errors: number;
+  errorRate: number | null;
+  averageDurationMs: number | null;
+  answers: number;
+  thumbsUp: number;
+  thumbsDown: number;
+  satisfaction: number | null;
+};
+
+export type AssistantToolMetricsResponse = {
+  period: AssistantMetricsPeriod;
+  tools: AssistantToolMetrics[];
+  isTruncated: boolean;
+};
+
+function metricsQuery(period: AssistantMetricsPeriod, granularity?: AssistantMetricsGranularity): string {
+  const params = new URLSearchParams({ from: period.from, to: period.to });
+  if (granularity) params.set("granularity", granularity);
+  return params.toString();
+}
+
+// KPIs, séries, comparação com o período anterior de mesmo tamanho e alertas (qualquer papel).
+export async function getAssistantMetrics(
+  period: AssistantMetricsPeriod,
+  granularity: AssistantMetricsGranularity,
+): Promise<AssistantMetrics> {
+  return request<AssistantMetrics>(`/api/admin/assistant/metrics?${metricsQuery(period, granularity)}`);
+}
+
+export async function getAssistantToolMetrics(period: AssistantMetricsPeriod): Promise<AssistantToolMetricsResponse> {
+  return request<AssistantToolMetricsResponse>(`/api/admin/assistant/tools/metrics?${metricsQuery(period)}`);
+}
+
+// ── Assistente: explorador de conversas ───────────────────────────────────────
+
+export type AssistantMessageRatingFilter = "up" | "down" | "none";
+export type AssistantMessageStatusFilter = "Ok" | "Refused" | "Error" | "Timeout";
+
+export type AssistantMessageFilters = {
+  rating?: AssistantMessageRatingFilter;
+  status?: AssistantMessageStatusFilter;
+  tool?: string;
+  userId?: string;
+  from?: string;
+  to?: string;
+};
+
+// Resposta na lista, sem o texto da pergunta nem da resposta.
+export type AssistantMessageItem = {
+  id: string;
+  conversationId: string;
+  createdAt: string;
+  userId: string;
+  maskedEmail: string | null;
+  status: string;
+  errorCode: string | null;
+  rating: "up" | "down" | null;
+  feedbackReason: string | null;
+  tools: string[];
+  costUsd: number | null;
+  latencyMs: number;
+  iterations: number;
+  promptVersion: number | null;
+  model: string | null;
+};
+
+export type AssistantMessagePage = {
+  items: AssistantMessageItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+};
+
+export type AssistantMessageToolCall = {
+  name: string;
+  argumentsJson: string;
+  resultSummary: string;
+  isSuccess: boolean;
+  errorCode: string | null;
+  durationMs: number;
+};
+
+export type AssistantMessageDetail = {
+  id: string;
+  conversationId: string;
+  userId: string;
+  maskedEmail: string | null;
+  question: string | null;
+  questionAt: string | null;
+  answer: string;
+  answeredAt: string;
+  status: string;
+  errorCode: string | null;
+  toolCalls: AssistantMessageToolCall[];
+  model: string | null;
+  promptVersion: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  costUsd: number | null;
+  latencyMs: number;
+  iterations: number;
+  feedback: {
+    rating: "up" | "down";
+    reason: string | null;
+    comment: string | null;
+    createdAt: string;
+    updatedAt: string;
+  } | null;
+};
+
+// Lista paginada com os filtros combinados (qualquer papel).
+export async function getAssistantMessages(
+  filters: AssistantMessageFilters,
+  page: number,
+  pageSize = 20,
+): Promise<AssistantMessagePage> {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value);
+  }
+  return request<AssistantMessagePage>(`/api/admin/assistant/messages?${params.toString()}`);
+}
+
+// Detalhe com o conteúdo (Operator ou Admin; 403 para Viewer). Cada abertura gera auditoria.
+export async function getAssistantMessage(id: string): Promise<AssistantMessageDetail> {
+  return request<AssistantMessageDetail>(`/api/admin/assistant/messages/${encodeURIComponent(id)}`);
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────

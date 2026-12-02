@@ -110,6 +110,90 @@ public class AssistantMessageRepository : Repository<AssistantMessage>, IAssista
         return result.ModifiedCount;
     }
 
+    public async Task<IReadOnlyList<AssistantMessage>> GetForMetricsAsync(DateTime fromUtc, DateTime toUtc, int limit)
+    {
+        if (limit <= 0)
+            return [];
+
+        // Usa o índice createdAt; sem filtro de isDeleted, para excluir conversa não mudar as métricas
+        var filter = Builders<AssistantMessage>.Filter.And(
+            Builders<AssistantMessage>.Filter.Gte(m => m.CreatedAt, fromUtc),
+            Builders<AssistantMessage>.Filter.Lt(m => m.CreatedAt, toUtc));
+
+        // Métricas não precisam do conteúdo: o texto da conversa nunca sai do banco por aqui
+        var projection = Builders<AssistantMessage>.Projection
+            .Exclude(m => m.Content)
+            .Exclude(m => m.DisplayBlocks)
+            .Exclude("toolCalls.argumentsJson")
+            .Exclude("toolCalls.resultSummary");
+
+        return await Collection
+            .Find(filter)
+            .Project<AssistantMessage>(projection)
+            .SortBy(m => m.CreatedAt)
+            .Limit(limit)
+            .ToListAsync();
+    }
+
+    public async Task<(IReadOnlyList<AssistantMessage> Items, long Total)> GetAnswersForAdminAsync(
+        AssistantAnswerAdminFilter filter, int skip, int limit)
+    {
+        var builder = Builders<AssistantMessage>.Filter;
+        var filters = new List<FilterDefinition<AssistantMessage>> { builder.Eq(m => m.Role, AssistantMessageRole.Assistant) };
+
+        if (filter.FromUtc is { } fromUtc)
+            filters.Add(builder.Gte(m => m.CreatedAt, fromUtc));
+        if (filter.ToUtc is { } toUtc)
+            filters.Add(builder.Lt(m => m.CreatedAt, toUtc));
+        if (filter.Status is { } status)
+            filters.Add(builder.Eq(m => m.Status, status));
+        if (filter.WithoutRating)
+            filters.Add(builder.Eq(m => m.Feedback, null));
+        else if (filter.Rating is { } rating)
+            filters.Add(builder.Eq("feedback.rating", rating.ToString()));
+        if (!string.IsNullOrWhiteSpace(filter.ToolName))
+            filters.Add(builder.Eq("toolCalls.name", filter.ToolName));
+        if (!string.IsNullOrWhiteSpace(filter.UserId))
+            filters.Add(builder.Eq(m => m.UserId, filter.UserId));
+
+        var combined = builder.And(filters);
+
+        // Lista sem conteúdo: o texto só sai pelo detalhe, que é auditado
+        var projection = Builders<AssistantMessage>.Projection
+            .Exclude(m => m.Content)
+            .Exclude(m => m.DisplayBlocks)
+            .Exclude("toolCalls.argumentsJson")
+            .Exclude("toolCalls.resultSummary")
+            .Exclude("feedback.comment");
+
+        var itemsTask = Collection
+            .Find(combined)
+            .Project<AssistantMessage>(projection)
+            .Sort(Builders<AssistantMessage>.Sort.Descending(m => m.CreatedAt).Descending(m => m.Id))
+            .Skip(skip)
+            .Limit(limit)
+            .ToListAsync();
+        var totalTask = Collection.CountDocumentsAsync(combined);
+
+        await Task.WhenAll(itemsTask, totalTask);
+        return (await itemsTask, await totalTask);
+    }
+
+    public async Task<AssistantMessage?> GetQuestionForAnswerAsync(string conversationId, string userId, DateTime answeredAtUtc)
+    {
+        var filter = Builders<AssistantMessage>.Filter.And(
+            Builders<AssistantMessage>.Filter.Eq(m => m.ConversationId, conversationId),
+            Builders<AssistantMessage>.Filter.Eq(m => m.UserId, userId),
+            Builders<AssistantMessage>.Filter.Eq(m => m.Role, AssistantMessageRole.User),
+            Builders<AssistantMessage>.Filter.Lte(m => m.CreatedAt, answeredAtUtc));
+
+        // Usa o índice conversationId + createdAt
+        return await Collection
+            .Find(filter)
+            .SortByDescending(m => m.CreatedAt)
+            .FirstOrDefaultAsync();
+    }
+
     public async Task SetFeedbackAsync(string messageId, string userId, AssistantFeedback feedback)
     {
         await Collection.UpdateOneAsync(

@@ -23,6 +23,17 @@ public static class AssistantCalendar
         return (ToUtc(firstDay), ToUtc(firstDay.AddMonths(1)));
     }
 
+    /// <summary>Data de hoje em Brasília.</summary>
+    public static DateOnly Today(DateTimeOffset now)
+        => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, Brazil).Date);
+
+    /// <summary>Início do dia de Brasília <paramref name="date"/>, em UTC.</summary>
+    public static DateTime StartOfDayUtc(DateOnly date)
+        => ToUtc(date.ToDateTime(TimeOnly.MinValue));
+
+    /// <summary>Data de Brasília de um instante UTC.</summary>
+    public static DateOnly DateOf(DateTime utc) => DateOnly.FromDateTime(ToBrazilTime(utc));
+
     /// <summary>Converte um instante UTC para a data e hora de Brasília.</summary>
     public static DateTime ToBrazilTime(DateTime utc)
         => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Brazil);

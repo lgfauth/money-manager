@@ -25,8 +25,8 @@ public class EvalFactsTests
         // Assert
         Assert.Equal(0m, transfers);
         Assert.Equal(0m, payments);
-        Assert.True(Seed.Transactions.Any(transaction => transaction.Type == TransactionType.Transfer));
-        Assert.True(Seed.Invoices.Any(invoice => invoice.PaymentTransactionId is not null));
+        Assert.Contains(Seed.Transactions, transaction => transaction.Type == TransactionType.Transfer);
+        Assert.Contains(Seed.Invoices, invoice => invoice.PaymentTransactionId is not null);
         Assert.True(Money(all) > 0);
     }
 

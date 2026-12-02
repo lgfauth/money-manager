@@ -58,6 +58,12 @@ builder.Services.AddSingleton(
 builder.Services.AddScoped<IAssistantAdminService, AssistantAdminService>();
 builder.Services.AddScoped<IValidator<AssistantSettingsUpdateRequestDto>, AssistantSettingsUpdateValidator>();
 builder.Services.AddScoped<IValidator<AssistantPromptCreateRequestDto>, AssistantPromptCreateValidator>();
+// Dashboard do assistente: KPIs, séries, alertas e métricas por ferramenta
+builder.Services.AddScoped<IAssistantMetricsService, AssistantMetricsService>();
+builder.Services.AddScoped<IValidator<AssistantMetricsRequestDto>, AssistantMetricsRequestValidator>();
+// Explorador de conversas: lista sem conteúdo e detalhe auditado
+builder.Services.AddScoped<IAssistantMessageExplorerService, AssistantMessageExplorerService>();
+builder.Services.AddScoped<IValidator<AssistantAdminMessageListRequestDto>, AssistantAdminMessageListValidator>();
 
 var adminIssuer = builder.Configuration["AdminAuth:Issuer"] ?? "MoneyManager.Admin";
 var adminAudience = builder.Configuration["AdminAuth:Audience"] ?? "MoneyManager.Admin.Users";

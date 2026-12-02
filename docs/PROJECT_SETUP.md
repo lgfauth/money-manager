@@ -252,6 +252,10 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 
 ### Backoffice — Assistente (API de Backoffice, porta 5243)
 
+- `GET /api/admin/assistant/metrics?from&to&granularity` - Dashboard do assistente (qualquer papel). Datas de Brasília (`AAAA-MM-DD`, os dois dias incluídos; sem datas, os últimos 30 dias), `granularity` `day` ou `week`. Devolve KPIs com o período anterior de mesmo tamanho, séries, satisfação por versão do prompt, últimos 👎 com comentário e alertas. `400` para período invertido, só uma data, mais de 366 dias ou agrupamento inválido
+- `GET /api/admin/assistant/tools/metrics?from&to` - Chamadas, taxa de erro, duração média e satisfação por ferramenta (qualquer papel)
+- `GET /api/admin/assistant/messages?rating&status&tool&userId&from&to&page&pageSize` - Explorador de respostas do assistente, paginado e sem conteúdo (qualquer papel). Filtros combináveis: `rating` `up`/`down`/`none`, `status` `Ok`/`Refused`/`Error`/`Timeout`, nome da ferramenta, id do usuário e datas de Brasília. Usuário pelo id e e-mail mascarado (`lu***@gmail.com`)
+- `GET /api/admin/assistant/messages/{id}` - Detalhe com pergunta, chamadas de ferramenta, resposta, tokens, custo, versão do prompt e avaliação (Operator ou Admin; `403` para Viewer, `404` se não existir). Toda abertura grava auditoria `assistant/messages/view`
 - `GET /api/admin/assistant/settings` - Liga/desliga, modelo, cota diária, teto de custo mensal, limiar de alerta e modelos disponíveis (qualquer papel)
 - `PUT /api/admin/assistant/settings` - Altera as configurações (somente Admin; `400` para modelo fora da tabela de preços, cota fora de 1–50 ou teto ≤ 0). Vale na pergunta seguinte
 - `GET /api/admin/assistant/prompts` - Versões do system prompt, da mais recente para a mais antiga (qualquer papel)
