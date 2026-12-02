@@ -718,6 +718,10 @@ A tool that changes user data never writes the change itself. `propor_recategori
    `AssistantPendingAction` with the before/after payload, `Status = Pending` and
    `ExpiresAt = now + AssistantActionService.ActionLifetime`, linked to
    `ToolContext.MessageId`/`ConversationId` (set by the agent loop; refuse when they are missing).
+   Before saving, reserve the proposed items in `ToolContext.ProposalBudget`
+   (`AssistantProposalBudget`, one per question, limit `Assistant:MaxRecategorizationsPerAnswer`):
+   reserve only after every check passes, release on a failed save, and answer `not_allowed` with
+   `LimitReachedMessage()` when nothing fits, so the model warns the user what was left out.
 2. It returns `AssistantToolResult` with `PendingAction` set. The loop emits the SSE event
    `pending_action` right after `tool_end` and stores a copy of the card in
    `AssistantMessage.ActionProposals`, so the history can still show it after the TTL index

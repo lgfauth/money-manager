@@ -39,6 +39,7 @@ public class AssistantServiceTests
         TimeoutSeconds = 30,
         HistoryMessages = 4,
         MaxOutputTokens = 5000,
+        MaxRecategorizationsPerAnswer = 7,
         Pricing =
         {
             [Model] = new AssistantModelPricing
@@ -876,6 +877,34 @@ public class AssistantServiceTests
         Assert.Equal(action.ExpiresAt, proposal.ExpiresAt);
         Assert.Equal("UBER *TRIP", proposal.Payload.Description);
         Assert.Equal("Ok", result.Status);
+    }
+
+    [Fact]
+    public async Task AskAsync_ShouldShareOneProposalBudgetPerQuestionWithConfiguredLimit()
+    {
+        // Arrange: duas propostas na mesma volta e uma terceira na pergunta seguinte
+        var contexts = new List<ToolContext>();
+        _llm.Enqueue(ToolUse(
+            ("toolu_1", "propor_recategorizacao", new { transacaoId = "a", novaCategoriaId = "c" }),
+            ("toolu_2", "propor_recategorizacao", new { transacaoId = "b", novaCategoriaId = "c" })));
+        _llm.Enqueue(Text("Preparei as mudanças."));
+        _llm.Enqueue(ToolUse(("toolu_3", "propor_recategorizacao", new { transacaoId = "d", novaCategoriaId = "c" })));
+        _llm.Enqueue(Text("Preparei a mudança."));
+        _tools.ExecuteAsync("propor_recategorizacao", Arg.Do<ToolContext>(context => { lock (contexts) contexts.Add(context); }), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(AssistantToolResult.Error(AssistantToolErrorCodes.NotFound, "A transação não foi encontrada."));
+
+        // Act
+        await AskAsync();
+        await AskAsync("E a outra?");
+
+        // Assert: o teto vem da configuração e é o mesmo para as chamadas de uma pergunta
+        Assert.Equal(3, contexts.Count);
+        Assert.All(contexts, context => Assert.Equal(7, context.ProposalBudget!.Limit));
+        Assert.Same(contexts[0].ProposalBudget, contexts[1].ProposalBudget);
+
+        // Assert: cada pergunta começa com um teto novo
+        Assert.NotSame(contexts[0].ProposalBudget, contexts[2].ProposalBudget);
+        Assert.Equal(0, contexts[2].ProposalBudget!.Used);
     }
 
     [Fact]

@@ -41,6 +41,12 @@ public sealed record ToolContext(string UserId)
     /// Ferramentas de escrita ligam a proposta a ela.
     /// </summary>
     public string? MessageId { get; init; }
+
+    /// <summary>
+    /// Teto de transações propostas na resposta em andamento, compartilhado pelas ferramentas de
+    /// escrita da pergunta; nulo fora do loop do agente.
+    /// </summary>
+    public AssistantProposalBudget? ProposalBudget { get; init; }
 }
 
 /// <summary>

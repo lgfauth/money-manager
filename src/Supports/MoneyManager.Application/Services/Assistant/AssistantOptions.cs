@@ -24,6 +24,12 @@ public class AssistantOptions
     /// <summary>Teto de tokens de saída por chamada ao modelo.</summary>
     public int MaxOutputTokens { get; set; } = 5000;
 
+    /// <summary>
+    /// Transações que uma resposta pode propor alterar, somando todas as ferramentas de escrita
+    /// (<see cref="AssistantProposalBudget"/>). Valor menor que 1 usa o padrão.
+    /// </summary>
+    public int MaxRecategorizationsPerAnswer { get; set; } = AssistantProposalBudget.DefaultLimit;
+
     /// <summary>Tamanho máximo da pergunta, em caracteres.</summary>
     public int MaxQuestionLength { get; set; } = 500;
 

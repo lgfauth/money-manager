@@ -118,6 +118,7 @@ public class AssistantCostCalculatorTests
 
         // Assert — especificação 010: espaço para propor várias recategorizações numa resposta
         Assert.Equal(5000, options.MaxOutputTokens);
+        Assert.Equal(25, options.MaxRecategorizationsPerAnswer);
     }
 
     [Fact]
@@ -140,6 +141,7 @@ public class AssistantCostCalculatorTests
         Assert.Equal(10, options.HistoryMessages);
         Assert.Equal(500, options.MaxQuestionLength);
         Assert.Equal(5000, options.MaxOutputTokens);
+        Assert.Equal(25, options.MaxRecategorizationsPerAnswer);
         Assert.All(options.Pricing.Values, price =>
         {
             Assert.True(price.InputPerMillionTokens > 0);

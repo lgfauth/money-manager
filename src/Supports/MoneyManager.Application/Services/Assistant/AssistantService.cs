@@ -273,7 +273,12 @@ public class AssistantService : IAssistantService
         var outcome = new LoopOutcome();
         var answerText = new AnswerTextStream(OutOfDomainMarker);
         var messages = new List<LlmMessage>(history) { LlmMessage.UserText(question) };
-        var toolContext = new ToolContext(loop.UserId) { ConversationId = loop.ConversationId, MessageId = loop.MessageId };
+        var toolContext = new ToolContext(loop.UserId)
+        {
+            ConversationId = loop.ConversationId,
+            MessageId = loop.MessageId,
+            ProposalBudget = new AssistantProposalBudget(_options.MaxRecategorizationsPerAnswer)
+        };
         var systemContext = BuildSystemContext(hasHistory: history.Count > 0);
         var tools = _toolRegistry.GetDefinitions();
 

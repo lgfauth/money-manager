@@ -13,9 +13,11 @@ public class ProposeRecategorizationToolTests
 {
     private static readonly string ConversationId = NewId();
     private static readonly string MessageId = NewId();
-    private static readonly ToolContext Context = new(UserId) { ConversationId = ConversationId, MessageId = MessageId };
-
+    // Um teto por teste, como o loop cria um por pergunta
+    private readonly AssistantProposalBudget _budget = new(AssistantProposalBudget.DefaultLimit);
     private readonly AssistantRecategorizationScenario _scenario = new();
+
+    private ToolContext Context => new(UserId) { ConversationId = ConversationId, MessageId = MessageId, ProposalBudget = _budget };
 
     private Task<AssistantToolResult> RunAsync(string transactionId, string categoryId, ToolContext? context = null)
         => new ProposeRecategorizationTool(_scenario.UnitOfWork, Time, new ProposeRecategorizationToolValidator())
@@ -295,5 +297,108 @@ public class ProposeRecategorizationToolTests
         // Assert
         Assert.True(result.IsError);
         AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithoutProposalBudget_ShouldRefuseWithoutCreatingAction()
+    {
+        // Arrange: o teto vem do loop; sem ele a proposta não tem limite e não é aceita
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var transaction = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null);
+        var context = new ToolContext(UserId) { ConversationId = ConversationId, MessageId = MessageId };
+
+        // Act
+        var result = await RunAsync(transaction.Id, work.Id, context);
+
+        // Assert
+        Assert.True(result.IsError);
+        Assert.Equal(AssistantToolErrorCodes.ToolFailed, result.ErrorCode);
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenProposalIsCreated_ShouldConsumeOneSlotOfTheBudget()
+    {
+        // Arrange
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var transaction = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null);
+
+        // Act
+        var result = await RunAsync(transaction.Id, work.Id);
+
+        // Assert
+        Assert.False(result.IsError);
+        Assert.Equal(1, _budget.Used);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenLimitIsReached_ShouldRefuseAndAskToWarnTheUser()
+    {
+        // Arrange: a resposta já propôs o máximo de transações
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var transaction = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null);
+        _budget.TryReserve(_budget.Limit);
+
+        // Act
+        var result = await RunAsync(transaction.Id, work.Id);
+
+        // Assert
+        Assert.True(result.IsError);
+        Assert.Equal(AssistantToolErrorCodes.NotAllowed, result.ErrorCode);
+        var error = AssistantToolScenario.ParseContent(result).GetProperty("erro").GetString();
+        Assert.Contains("Limite de 25 transações", error);
+        Assert.Contains("avise o usuário", error);
+        Assert.Null(transaction.CategoryId);
+        AssertNothingWritten();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenLastSlotIsTaken_ShouldProposeOnlyUpToTheLimit()
+    {
+        // Arrange: resta uma vaga para duas transações
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var account = _scenario.AddAccount(UserId);
+        var first = _scenario.AddTransaction(UserId, account, null);
+        var second = _scenario.AddTransaction(UserId, account, null);
+        _budget.TryReserve(_budget.Limit - 1);
+
+        // Act
+        var accepted = await RunAsync(first.Id, work.Id);
+        var refused = await RunAsync(second.Id, work.Id);
+
+        // Assert
+        Assert.False(accepted.IsError);
+        Assert.True(refused.IsError);
+        Assert.Equal(AssistantToolErrorCodes.NotAllowed, refused.ErrorCode);
+        Assert.Equal(first.Id, Assert.Single(_scenario.Actions).Payload.TransactionId);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenProposalIsRefused_ShouldNotConsumeTheBudget()
+    {
+        // Arrange: transferência não tem categoria
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var transfer = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null, TransactionType.Transfer);
+
+        // Act
+        var result = await RunAsync(transfer.Id, work.Id);
+
+        // Assert
+        Assert.True(result.IsError);
+        Assert.Equal(0, _budget.Used);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenSavingFails_ShouldReturnTheReservedSlot()
+    {
+        // Arrange
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var transaction = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null);
+        _scenario.UnitOfWork.AssistantPendingActions.AddAsync(Arg.Any<AssistantPendingAction>())
+            .Returns<Task<AssistantPendingAction>>(_ => throw new InvalidOperationException("falha no banco"));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(transaction.Id, work.Id));
+        Assert.Equal(0, _budget.Used);
     }
 }
