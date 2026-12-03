@@ -87,8 +87,10 @@ builder.Services.AddScoped<IAssistantTool, ComparePeriodsTool>();
 builder.Services.AddScoped<IAssistantTool, CardInvoiceTool>();
 builder.Services.AddScoped<IAssistantTool, ListCategoriesTool>();
 builder.Services.AddScoped<IAssistantTool, DetectRecurrencesTool>();
-// Única ferramenta de escrita: só cria a proposta; quem grava é o IAssistantActionService, na confirmação
+// Ferramentas de escrita (uma transação e lote): só criam a proposta; quem grava é o
+// IAssistantActionService, na confirmação
 builder.Services.AddScoped<IAssistantTool, ProposeRecategorizationTool>();
+builder.Services.AddScoped<IAssistantTool, ProposeRecategorizationsTool>();
 builder.Services.AddScoped<IToolRegistry, ToolRegistry>();
 
 // Loop do agente: cliente do SDK próprio, com novas tentativas só para o assistente; cada tentativa

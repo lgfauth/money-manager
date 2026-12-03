@@ -88,13 +88,10 @@ public class AssistantActionServiceTests
         // Act
         var result = await CreateService().ConfirmAsync(UserId, action.Id);
 
-        // Assert: o serviço de cartão muda todas as parcelas; valor, data e descrição ficam iguais
-        var item = installments[1];
-        await _cardTransactions.Received(1).UpdateAsync(UserId, item.Id, Arg.Is<UpdateCreditCardTransactionRequestDto>(request =>
-            request.CategoryId == home.Id
-            && request.TotalAmount == item.TotalAmount
-            && request.PurchaseDate == item.PurchaseDate
-            && request.Description == item.Description));
+        // Assert: só a categoria, pelo serviço de cartão (todas as parcelas); a edição completa da tela,
+        // que regrava valor, data e descrição, não é usada
+        await _cardTransactions.Received(1).UpdateCategoryAsync(UserId, installments[1].Id, home.Id);
+        await _cardTransactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
         await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
         Assert.Equal("Confirmed", result.Status);
     }
@@ -225,17 +222,22 @@ public class AssistantActionServiceTests
     }
 
     [Fact]
-    public async Task ConfirmAsync_WhenInvoiceClosedAfterProposal_ShouldThrowConflict()
+    public async Task ConfirmAsync_WithInvoiceClosedOrPaid_ShouldStillChangeOnlyTheCategory()
     {
-        // Arrange
+        // Arrange: especificação 010 — fatura fechada ou paga não bloqueia a troca de categoria
         var shopping = _scenario.AddCategory(UserId, "Compras");
         var home = _scenario.AddCategory(UserId, "Casa");
         var installments = _scenario.AddCardPurchase(UserId, shopping.Id, installments: 2);
         var action = _scenario.AddAction(UserId, installments[0].Id, AssistantTransactionSource.Card, shopping.Id, home);
         _scenario.Invoices.Single(i => i.Id == installments[0].InvoiceId).Status = InvoiceStatus.Closed;
+        _scenario.Invoices.Single(i => i.Id == installments[1].InvoiceId).Status = InvoiceStatus.Paid;
 
-        // Act & Assert
-        await Assert.ThrowsAsync<AssistantActionConflictException>(() => CreateService().ConfirmAsync(UserId, action.Id));
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert
+        Assert.Equal("Confirmed", result.Status);
+        await _cardTransactions.Received(1).UpdateCategoryAsync(UserId, installments[0].Id, home.Id);
         await _cardTransactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
     }
 
@@ -367,5 +369,273 @@ public class AssistantActionServiceTests
         Assert.Equal("message-1", card.MessageId);
         Assert.Equal("Transporte", card.FromCategoryName);
         Assert.Equal("Trabalho", card.ToCategoryName);
+    }
+
+    // --- Lote (especificação 010) ---
+
+    /// <summary>
+    /// Lote pendente para Transporte com duas transações de conta e uma compra de cartão de 3
+    /// parcelas, todas sem categoria.
+    /// </summary>
+    private (Transaction First, Transaction Second, CreditCardTransaction Purchase, Category Transport, AssistantPendingAction Action) ArrangeBatch(
+        AssistantPendingActionStatus status = AssistantPendingActionStatus.Pending,
+        DateTime? expiresAt = null)
+    {
+        var transport = _scenario.AddCategory(UserId, "Transporte");
+        var account = _scenario.AddAccount(UserId);
+        var first = _scenario.AddTransaction(UserId, account, null);
+        var second = _scenario.AddTransaction(UserId, account, null, description: "METRO SP");
+        var purchase = _scenario.AddCardPurchase(UserId, null, installments: 3)[0];
+        var action = _scenario.AddBatchAction(
+            UserId,
+            transport,
+            [
+                (first.Id, AssistantTransactionSource.Account, null),
+                (second.Id, AssistantTransactionSource.Account, null),
+                (purchase.Id, AssistantTransactionSource.Card, null)
+            ],
+            status,
+            expiresAt);
+        return (first, second, purchase, transport, action);
+    }
+
+    private AssistantPendingAction StoredAction(string id) => _scenario.Actions.Single(action => action.Id == id);
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWithoutSelection_ShouldApplyEveryItemThroughManualEditPath()
+    {
+        // Arrange
+        var (first, second, purchase, transport, action) = ArrangeBatch();
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert: cada item pelo serviço da edição manual
+        await _transactions.Received(1).UpdateAsync(UserId, first.Id, Arg.Is<CreateTransactionRequestDto>(r => r.CategoryId == transport.Id));
+        await _transactions.Received(1).UpdateAsync(UserId, second.Id, Arg.Is<CreateTransactionRequestDto>(r => r.CategoryId == transport.Id));
+        await _cardTransactions.Received(1).UpdateCategoryAsync(UserId, purchase.Id, transport.Id);
+
+        // Assert: lote confirmado e todos os itens aplicados, também no banco
+        Assert.Equal("Confirmed", result.Status);
+        Assert.Equal("RecategorizeBatch", result.Type);
+        Assert.All(result.Items, item => Assert.Equal("Applied", item.Status));
+        Assert.Equal(AssistantPendingActionStatus.Confirmed, StoredAction(action.Id).Status);
+        Assert.All(StoredAction(action.Id).Items, item => Assert.Equal(AssistantRecategorizationItemStatus.Applied, item.Status));
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWithSelection_ShouldApplyOnlySelectedAndSaveAfterEachItem()
+    {
+        // Arrange
+        var (first, second, purchase, _, action) = ArrangeBatch();
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id, [first.Id, purchase.Id]);
+
+        // Assert: o não selecionado não é gravado
+        await _transactions.Received(1).UpdateAsync(UserId, first.Id, Arg.Any<CreateTransactionRequestDto>());
+        await _transactions.DidNotReceive().UpdateAsync(UserId, second.Id, Arg.Any<CreateTransactionRequestDto>());
+        await _cardTransactions.Received(1).UpdateCategoryAsync(UserId, purchase.Id, Arg.Any<string>());
+        Assert.Equal(["Applied", "NotSelected", "Applied"], result.Items.Select(item => item.Status));
+
+        // Assert: a situação foi gravada depois de cada item processado
+        Assert.Equal(
+        [
+            [AssistantRecategorizationItemStatus.Applied, AssistantRecategorizationItemStatus.NotSelected, AssistantRecategorizationItemStatus.Pending],
+            [AssistantRecategorizationItemStatus.Applied, AssistantRecategorizationItemStatus.NotSelected, AssistantRecategorizationItemStatus.Applied]
+        ], _scenario.ItemUpdates);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWithIdOutsideBatch_ShouldThrowWithoutReservingOrWriting()
+    {
+        // Arrange
+        var (first, _, _, _, action) = ArrangeBatch();
+
+        // Act
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => CreateService().ConfirmAsync(UserId, action.Id, [first.Id, NewId()]));
+
+        // Assert
+        Assert.Equal(AssistantActionService.ItemNotInBatchMessage, error.Message);
+        Assert.Equal(AssistantPendingActionStatus.Pending, StoredAction(action.Id).Status);
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+        Assert.Empty(_scenario.ItemUpdates);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWithItemsThatChanged_ShouldFailOnlyThoseAndApplyTheOthers()
+    {
+        // Arrange: a primeira ganhou categoria e a segunda foi excluída; a compra com parcela em fatura
+        // paga continua podendo mudar de categoria (especificação 010)
+        var (first, second, purchase, _, action) = ArrangeBatch();
+        first.CategoryId = _scenario.AddCategory(UserId, "Lazer").Id;
+        second.IsDeleted = true;
+        _scenario.Invoices.Single(invoice => invoice.Id == purchase.InvoiceId).Status = InvoiceStatus.Paid;
+        var valid = _scenario.AddTransaction(UserId, _scenario.Accounts[0], null, description: "99 POP");
+        StoredAction(action.Id).Items.Add(new AssistantRecategorizationItem
+        {
+            Payload = new AssistantRecategorizationPayload
+            {
+                Source = AssistantTransactionSource.Account,
+                TransactionId = valid.Id,
+                ToCategoryId = action.Items[0].Payload.ToCategoryId,
+                ToCategoryName = "Transporte"
+            }
+        });
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert: só a válida foi gravada; as outras ficam com o motivo
+        Assert.Equal("Confirmed", result.Status);
+        Assert.Equal(["Failed", "Failed", "Applied", "Applied"], result.Items.Select(item => item.Status));
+        Assert.Equal(AssistantActionService.ItemCategoryChangedMessage, result.Items[0].FailureMessage);
+        Assert.Equal(AssistantRecategorization.TransactionNotFoundMessage, result.Items[1].FailureMessage);
+        Assert.Null(result.Items[2].FailureMessage);
+        Assert.Null(result.Items[3].FailureMessage);
+        await _transactions.Received(1).UpdateAsync(UserId, valid.Id, Arg.Any<CreateTransactionRequestDto>());
+        await _transactions.DidNotReceive().UpdateAsync(UserId, first.Id, Arg.Any<CreateTransactionRequestDto>());
+        await _cardTransactions.Received(1).UpdateCategoryAsync(UserId, purchase.Id, Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWhenTargetCategoryWasDeleted_ShouldFailEveryItem()
+    {
+        // Arrange
+        var (_, _, _, transport, action) = ArrangeBatch();
+        transport.IsDeleted = true;
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert
+        Assert.Equal("Confirmed", result.Status);
+        Assert.All(result.Items, item =>
+        {
+            Assert.Equal("Failed", item.Status);
+            Assert.Equal("A categoria \"Transporte\" não existe mais.", item.FailureMessage);
+        });
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWhenOneWriteThrows_ShouldFailThatItemAndKeepGoingWithoutReturningToPending()
+    {
+        // Arrange
+        var (first, second, _, _, action) = ArrangeBatch();
+        _transactions.UpdateAsync(UserId, first.Id, Arg.Any<CreateTransactionRequestDto>())
+            .ThrowsAsync(new ConcurrencyException("conflito"));
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert
+        Assert.Equal("Confirmed", result.Status);
+        Assert.Equal(["Failed", "Applied", "Applied"], result.Items.Select(item => item.Status));
+        Assert.Equal(AssistantActionService.ItemFailedMessage, result.Items[0].FailureMessage);
+        await _transactions.Received(1).UpdateAsync(UserId, second.Id, Arg.Any<CreateTransactionRequestDto>());
+        Assert.Equal(AssistantPendingActionStatus.Confirmed, StoredAction(action.Id).Status);
+        Assert.Equal(AssistantRecategorizationItemStatus.Failed, StoredAction(action.Id).Items[0].Status);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchTwice_ShouldReturnSameResultWithoutWritingAgain()
+    {
+        // Arrange
+        var (first, _, _, _, action) = ArrangeBatch();
+        var service = CreateService();
+        var firstResult = await service.ConfirmAsync(UserId, action.Id, [first.Id]);
+        _transactions.ClearReceivedCalls();
+        _cardTransactions.ClearReceivedCalls();
+
+        // Act: mesmo com outra seleção, nada é gravado de novo
+        var secondResult = await service.ConfirmAsync(UserId, action.Id);
+
+        // Assert
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+        await _cardTransactions.DidNotReceiveWithAnyArgs().UpdateCategoryAsync(default!, default!, default!);
+        Assert.Equal(firstResult.Items.Select(item => item.Status), secondResult.Items.Select(item => item.Status));
+        Assert.Equal(["Applied", "NotSelected", "NotSelected"], secondResult.Items.Select(item => item.Status));
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchWhenAnotherRequestConfirmedFirst_ShouldNotWrite()
+    {
+        // Arrange: a reserva atômica falha porque outra confirmação chegou antes
+        var (_, _, _, _, action) = ArrangeBatch();
+        _scenario.UnitOfWork.AssistantPendingActions
+            .TryChangeStatusAsync(action.Id, UserId, AssistantPendingActionStatus.Pending, AssistantPendingActionStatus.Confirmed,
+                Arg.Any<DateTime?>(), Arg.Any<DateTime>(), Arg.Any<DateTime?>())
+            .Returns(_ =>
+            {
+                StoredAction(action.Id).Status = AssistantPendingActionStatus.Confirmed;
+                return false;
+            });
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id);
+
+        // Assert
+        Assert.Equal("Confirmed", result.Status);
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+        await _cardTransactions.DidNotReceiveWithAnyArgs().UpdateCategoryAsync(default!, default!, default!);
+        Assert.Empty(_scenario.ItemUpdates);
+    }
+
+    [Theory]
+    [InlineData(AssistantPendingActionStatus.Cancelled, 5)]
+    [InlineData(AssistantPendingActionStatus.Pending, -1)]
+    public async Task ConfirmAsync_BatchCancelledOrExpired_ShouldThrowConflictWithoutWriting(AssistantPendingActionStatus status, int minutesToExpire)
+    {
+        // Arrange
+        var (_, _, _, _, action) = ArrangeBatch(status, _scenario.Now.AddMinutes(minutesToExpire));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AssistantActionConflictException>(() => CreateService().ConfirmAsync(UserId, action.Id));
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+        Assert.Empty(_scenario.ItemUpdates);
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_BatchOfOtherUser_ShouldThrowNotFound()
+    {
+        // Arrange
+        var (_, _, _, _, action) = ArrangeBatch();
+
+        // Act & Assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => CreateService().ConfirmAsync(OtherUserId, action.Id));
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+    }
+
+    [Fact]
+    public async Task CancelAsync_Batch_ShouldCancelLikeSingleProposal()
+    {
+        // Arrange
+        var (_, _, _, _, action) = ArrangeBatch();
+
+        // Act
+        var result = await CreateService().CancelAsync(UserId, action.Id);
+
+        // Assert
+        Assert.Equal("Cancelled", result.Status);
+        Assert.All(result.Items, item => Assert.Equal("Pending", item.Status));
+        await _transactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!, default!, default!);
+        await Assert.ThrowsAsync<AssistantActionConflictException>(() => CreateService().ConfirmAsync(UserId, action.Id));
+    }
+
+    [Fact]
+    public async Task ConfirmAsync_SingleProposalWithSelection_ShouldIgnoreSelection()
+    {
+        // Arrange
+        var (transaction, work, action) = ArrangeAccountProposal();
+
+        // Act
+        var result = await CreateService().ConfirmAsync(UserId, action.Id, [NewId()]);
+
+        // Assert
+        Assert.Equal("Confirmed", result.Status);
+        Assert.Empty(result.Items);
+        await _transactions.Received(1).UpdateAsync(UserId, transaction.Id, Arg.Is<CreateTransactionRequestDto>(r => r.CategoryId == work.Id));
     }
 }

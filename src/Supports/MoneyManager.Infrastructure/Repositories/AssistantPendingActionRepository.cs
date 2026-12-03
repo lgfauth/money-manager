@@ -57,6 +57,23 @@ public class AssistantPendingActionRepository : Repository<AssistantPendingActio
         return result.ModifiedCount > 0;
     }
 
+    public async Task UpdateItemsAsync(string id, string userId, IReadOnlyList<AssistantRecategorizationItem> items, DateTime updatedAtUtc)
+    {
+        if (!ObjectId.TryParse(id, out _))
+            return;
+
+        var filter = Builders<AssistantPendingAction>.Filter.And(
+            Builders<AssistantPendingAction>.Filter.Eq(a => a.Id, id),
+            Builders<AssistantPendingAction>.Filter.Eq(a => a.UserId, userId));
+
+        // Só os itens e a data: a situação do lote é trocada à parte, de forma atômica
+        var update = Builders<AssistantPendingAction>.Update
+            .Set(a => a.Items, items.ToList())
+            .Set(a => a.UpdatedAt, updatedAtUtc);
+
+        await Collection.UpdateOneAsync(filter, update);
+    }
+
     public async Task<long> DeleteByConversationIdsAsync(IReadOnlyCollection<string> conversationIds)
     {
         if (conversationIds.Count == 0)

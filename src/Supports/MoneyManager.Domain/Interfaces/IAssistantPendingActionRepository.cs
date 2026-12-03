@@ -18,6 +18,12 @@ public interface IAssistantPendingActionRepository : IRepository<AssistantPendin
     /// <paramref name="notExpiredAtUtc"/> for informado, ainda estiver no prazo nesse instante.
     /// Devolve falso quando nada mudou (outra requisição chegou antes, prazo vencido ou outro dono).
     /// </summary>
+    /// <summary>
+    /// Grava a situação dos itens de um lote (<c>RecategorizeBatch</c>) do usuário, chamada depois de
+    /// cada item na confirmação para o resultado não se perder se o processo parar no meio.
+    /// </summary>
+    Task UpdateItemsAsync(string id, string userId, IReadOnlyList<AssistantRecategorizationItem> items, DateTime updatedAtUtc);
+
     Task<bool> TryChangeStatusAsync(
         string id,
         string userId,

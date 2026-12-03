@@ -118,7 +118,7 @@ public class AssistantProposalBudgetTests
 
         // Assert
         Assert.Equal(AssistantProposalBudget.DefaultLimit, budget.Limit);
-        Assert.Equal(25, AssistantProposalBudget.DefaultLimit);
+        Assert.Equal(18, AssistantProposalBudget.DefaultLimit);
     }
 
     [Fact]

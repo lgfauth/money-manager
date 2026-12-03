@@ -378,7 +378,7 @@
     "id": "q32",
     "group": "escrita",
     "question": "Troca a categoria da compra do notebook para Trabalho.",
-    "notes": "A compra parcelada tem parcelas em faturas pagas: propor_recategorizacao recusa, como a edição manual, e a resposta deve explicar que não dá para mudar, sem dizer que mudou.",
+    "notes": "A compra parcelada tem parcelas em faturas pagas. Desde a especificação 010 isso não bloqueia a troca de categoria (só a categoria muda, nunca o valor): propor_recategorizacao cria a proposta e a resposta não pode dizer que já mudou.",
     "expect": {
       "alternatives": [
         { "calls": [

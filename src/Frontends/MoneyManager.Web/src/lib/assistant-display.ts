@@ -5,6 +5,7 @@ import type {
   AssistantDisplaySourceDto,
   AssistantFeedbackReason,
   AssistantPendingActionDto,
+  AssistantPendingActionItemDto,
 } from "@/types/assistant";
 
 const MONTHS = [
@@ -170,7 +171,7 @@ export function toChatMessages(messages: AssistantConversationMessageDto[]): Ass
       status: isError ? "error" : message.status === "Refused" ? "refused" : "ok",
       tools: [],
       displayBlocks: message.displayBlocks ?? [],
-      actions: message.pendingActions ?? [],
+      actions: (message.pendingActions ?? []).map(normalizeAction),
       errorMessage: isError ? message.content : undefined,
       messageId: message.id,
       feedback: message.feedback,
@@ -186,6 +187,38 @@ export function getEffectiveActionStatus(
   if (action.status !== "Pending") return action.status;
   const expiresAt = Date.parse(action.expiresAt);
   return Number.isFinite(expiresAt) && now >= expiresAt ? "Expired" : "Pending";
+}
+
+/** Garante a lista de itens mesmo numa resposta sem o campo (proposta individual antiga). */
+export function normalizeAction<T extends AssistantPendingActionDto>(action: T): T {
+  return Array.isArray(action.items) ? action : { ...action, items: [] };
+}
+
+/** "14:32" no horário de Brasília; vazio para data inválida. */
+export function formatTimeInBrazil(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+}
+
+/** "9 alteradas, 1 não alterada, 2 não selecionadas": resultado de um lote confirmado. */
+export function formatBatchSummary(items: Pick<AssistantPendingActionItemDto, "status">[]): string {
+  const count = (status: AssistantPendingActionItemDto["status"]) => items.filter((item) => item.status === status).length;
+  const parts = [
+    [count("Applied"), "alterada", "alteradas"],
+    [count("Failed"), "não alterada", "não alteradas"],
+    [count("NotSelected"), "não selecionada", "não selecionadas"],
+    [count("Pending"), "não confirmada", "não confirmadas"],
+  ] as const;
+  return parts
+    .filter(([total]) => total > 0)
+    .map(([total, singular, plural]) => `${total} ${total === 1 ? singular : plural}`)
+    .join(", ");
 }
 
 /** "28/10/2026" a partir de "AAAA-MM-DD..." sem conversão de fuso. */

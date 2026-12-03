@@ -140,14 +140,13 @@ public class ProposeRecategorizationsToolTests
     [Fact]
     public async Task ExecuteAsync_WithNoValidItem_ShouldReturnNotAllowedWithReasonsAndCreateNothing()
     {
-        // Arrange: transferência e compra com parcela em fatura paga
+        // Arrange: transferência e compra que já está na categoria
         var home = _scenario.AddCategory(UserId, "Casa");
         var transfer = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null, TransactionType.Transfer);
-        var installments = _scenario.AddCardPurchase(UserId, null, installments: 2);
-        _scenario.Invoices.Single(i => i.Id == installments[0].InvoiceId).Status = InvoiceStatus.Paid;
+        var alreadyHome = _scenario.AddCardPurchase(UserId, home.Id, installments: 2)[1];
 
         // Act
-        var result = await RunAsync([Group(home, transfer.Id, installments[1].Id)]);
+        var result = await RunAsync([Group(home, transfer.Id, alreadyHome.Id)]);
 
         // Assert
         Assert.True(result.IsError);
@@ -199,7 +198,7 @@ public class ProposeRecategorizationsToolTests
         var content = AssistantToolScenario.ParseContent(result);
         Assert.Equal(3, content.GetProperty("naoIncluidasPeloLimite").GetInt32());
         Assert.Contains("Avise o usuário", content.GetProperty("aviso").GetString());
-        Assert.Contains("limite de 25", content.GetProperty("aviso").GetString());
+        Assert.Contains($"limite de {AssistantProposalBudget.DefaultLimit}", content.GetProperty("aviso").GetString());
         Assert.EndsWith("3 fora do limite)", result.Summary);
     }
 
@@ -217,7 +216,7 @@ public class ProposeRecategorizationsToolTests
         // Assert
         Assert.True(result.IsError);
         Assert.Equal(AssistantToolErrorCodes.NotAllowed, result.ErrorCode);
-        Assert.Contains("Limite de 25 transações", AssistantToolScenario.ParseContent(result).GetProperty("erro").GetString());
+        Assert.Contains($"Limite de {AssistantProposalBudget.DefaultLimit} transações", AssistantToolScenario.ParseContent(result).GetProperty("erro").GetString());
         AssertNothingWritten();
     }
 
@@ -287,5 +286,25 @@ public class ProposeRecategorizationsToolTests
         // Assert
         Assert.Equal(AssistantToolErrorCodes.InvalidArguments, result.ErrorCode);
         AssertNothingWritten();
+    }
+
+    [Fact]
+    public void Descriptions_ShouldPointEachWriteToolToTheOther()
+    {
+        // Arrange
+        var single = new ProposeRecategorizationTool(_scenario.UnitOfWork, Time, new ProposeRecategorizationToolValidator());
+        var batch = new ProposeRecategorizationsTool(_scenario.UnitOfWork, Time, new ProposeRecategorizationsToolValidator());
+
+        // Assert: uma transação na individual, duas ou mais no lote, e o aviso do limite nas duas
+        Assert.Contains("use propor_recategorizacoes", single.Description);
+        Assert.Contains("use propor_recategorizacao)", batch.Description);
+        Assert.Contains("duas ou mais", batch.Description);
+        Assert.Contains("Não busque todas as transações antes de propor", batch.Description);
+        Assert.Contains($"até {AssistantProposalBudget.DefaultLimit} por resposta", batch.Description);
+        Assert.Contains("limite", single.Description);
+        Assert.Contains("limite", batch.Description);
+        Assert.Equal(AssistantProposalBudget.DefaultLimit, batch.InputSchema
+            .GetProperty("properties").GetProperty("grupos").GetProperty("items")
+            .GetProperty("properties").GetProperty("transacaoIds").GetProperty("maxItems").GetInt32());
     }
 }

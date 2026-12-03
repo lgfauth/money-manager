@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import type { AssistantChatMessage } from "@/types/assistant";
 import { AssistantActionCard } from "./assistant-action-card";
+import { AssistantBatchActionCard } from "./assistant-batch-action-card";
 import { AssistantFeedback } from "./assistant-feedback";
 import { AssistantTable } from "./assistant-table";
 
@@ -61,9 +62,13 @@ export function AssistantMessageItem({ message, onNavigate }: AssistantMessageIt
         <AssistantTable key={`${block.toolName}-${index}`} block={block} onNavigate={onNavigate} />
       ))}
 
-      {message.actions.map((action) => (
-        <AssistantActionCard key={action.id} action={action} />
-      ))}
+      {message.actions.map((action) =>
+        action.type === "RecategorizeBatch" ? (
+          <AssistantBatchActionCard key={action.id} action={action} />
+        ) : (
+          <AssistantActionCard key={action.id} action={action} />
+        )
+      )}
 
       {message.status === "error" && message.errorMessage && (
         <p role="alert" className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

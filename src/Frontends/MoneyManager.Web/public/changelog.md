@@ -1,3 +1,16 @@
+# Versão 1.5.1-beta
+
+*Lançamento: 3 de dezembro de 2026*
+
+---
+
+## 🐛 Correções e melhorias
+
+### 📜 Resposta do assistente aparece a partir do começo
+Quando o assistente responde, o painel passa a mostrar o início da resposta, e não o fim dela. Assim você lê a explicação desde a primeira linha, inclusive os avisos que vêm antes das tabelas e dos cartões de confirmação, como "depois de confirmar, peça de novo para continuar", e desce até eles no seu ritmo. Se você rolar a conversa enquanto a resposta chega, o painel para de se mover sozinho. Ao reabrir uma conversa, ela também abre no começo da última resposta.
+
+---
+
 # Versão 1.5.0-beta
 
 *Lançamento: 2 de dezembro de 2026*
@@ -13,7 +26,10 @@ Pergunte sobre as suas finanças em linguagem natural, como "quanto gastei com m
 As conversas com o assistente ficam guardadas: no botão "Conversas" do painel você reabre uma conversa anterior com os textos, as tabelas e os links como apareceram da primeira vez, continua de onde parou, renomeia ou exclui. Em cada resposta, use 👍 ou 👎 para dizer se ela ajudou. No 👎 você pode, se quiser, marcar o motivo e deixar um comentário. Dá para trocar a avaliação depois, e ela continua marcada quando você reabre a conversa. Ao continuar uma conversa, quando precisa de um dado de antes, o assistente consulta de novo os seus lançamentos.
 
 ### 🏷️ Assistente muda a categoria de uma transação, com a sua confirmação
-Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para Trabalho". Ele encontra a transação e mostra um cartão com a categoria de antes e a de depois, além da data e do valor. Nada muda até você clicar em **Confirmar**; se preferir, clique em **Cancelar**. A proposta vale por 10 minutos. Em compras parceladas no cartão, a nova categoria vale para todas as parcelas, como na edição pela tela, e não é possível alterar compras com parcelas em faturas já fechadas ou pagas. Se a transação tiver mudado depois da proposta, nada é sobrescrito. Ao reabrir a conversa, o cartão continua mostrando se a mudança foi aplicada, cancelada ou expirou. Em pedidos com muitas transações, o assistente propõe até 25 mudanças por resposta e avisa quantas ficaram de fora: depois de confirmar, é só pedir de novo para continuar.
+Peça ao assistente, por exemplo, "muda a categoria daquele Uber de ontem para Trabalho". Ele encontra a transação e mostra um cartão com a categoria de antes e a de depois, além da data e do valor. Nada muda até você clicar em **Confirmar**; se preferir, clique em **Cancelar**. A proposta vale por 10 minutos. Em compras parceladas no cartão, a nova categoria vale para todas as parcelas, inclusive as que estão em faturas já fechadas ou pagas: só a categoria muda, e o valor, as parcelas e o total das faturas continuam iguais. Se a transação tiver mudado depois da proposta, nada é sobrescrito. Ao reabrir a conversa, o cartão continua mostrando se a mudança foi aplicada, cancelada ou expirou. Em pedidos com muitas transações, o assistente propõe até 18 mudanças por resposta e avisa quantas ficaram de fora: depois de confirmar, é só pedir de novo para continuar.
+
+### 📋 Mudar a categoria de várias transações de uma vez
+Peça, por exemplo, "coloque as compras do iFood de novembro em Alimentação" ou "categorize as transações sem categoria do cartão". O assistente mostra um único cartão com a lista: a data, o valor e a categoria de antes e de depois de cada transação. Desmarque o que não quiser mudar e clique em **Confirmar selecionadas**. Cada linha mostra o resultado: alterada, não alterada (com o motivo, por exemplo uma fatura já fechada) ou não selecionada. Se uma transação não puder mudar, as outras continuam. Nada muda antes da confirmação, a proposta vale por 10 minutos e o resultado continua visível ao reabrir a conversa.
 
 ---
 

@@ -5,23 +5,11 @@ import { AlertCircle, ArrowRight, Ban, Check, Clock, Loader2, Tags } from "lucid
 import { Button } from "@/components/ui/button";
 import { useCancelAssistantAction, useConfirmAssistantAction } from "@/hooks/use-assistant";
 import { useMoneyPrivacy } from "@/hooks/use-money-privacy";
-import { formatCalendarDate, getEffectiveActionStatus } from "@/lib/assistant-display";
+import { formatCalendarDate, formatTimeInBrazil, getEffectiveActionStatus } from "@/lib/assistant-display";
 import type { AssistantChatAction } from "@/types/assistant";
 
 interface AssistantActionCardProps {
   action: AssistantChatAction;
-}
-
-/** "14:32" no horário de Brasília. */
-function formatTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(date);
 }
 
 /**
@@ -105,15 +93,15 @@ export function AssistantActionCard({ action }: AssistantActionCardProps) {
 
       {canDecide && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button size="sm" disabled={isBusy} onClick={() => confirm.mutate(action.id)}>
+          <Button size="sm" disabled={isBusy} onClick={() => confirm.mutate({ actionId: action.id })}>
             {confirm.isPending && <Loader2 className="animate-spin" aria-hidden />}
             Confirmar
           </Button>
-          <Button size="sm" variant="outline" disabled={isBusy} onClick={() => cancel.mutate(action.id)}>
+          <Button size="sm" variant="outline" disabled={isBusy} onClick={() => cancel.mutate({ actionId: action.id })}>
             {cancel.isPending && <Loader2 className="animate-spin" aria-hidden />}
             Cancelar
           </Button>
-          <span className="text-muted-foreground">Confirme até {formatTime(action.expiresAt)}.</span>
+          <span className="text-muted-foreground">Confirme até {formatTimeInBrazil(action.expiresAt)}.</span>
         </div>
       )}
     </div>

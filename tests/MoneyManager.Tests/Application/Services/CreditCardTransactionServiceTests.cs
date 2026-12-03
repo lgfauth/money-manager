@@ -445,6 +445,103 @@ public class CreditCardTransactionServiceTests
             new UpdateCreditCardTransactionRequestDto()));
     }
 
+    // --- Troca só de categoria (especificação 010) ---
+
+    /// <summary>Compra de 3 parcelas: a mãe numa fatura paga, a segunda numa fechada e a terceira aberta.</summary>
+    private List<CreditCardTransaction> SetupPurchaseAcrossClosedInvoices()
+    {
+        var purchaseDate = new DateTime(2026, 9, 10, 0, 0, 0, DateTimeKind.Utc);
+        var installments = Enumerable.Range(1, 3).Select(number => new CreditCardTransaction
+        {
+            Id = $"tx{number}",
+            UserId = UserId,
+            InvoiceId = $"inv{number}",
+            CategoryId = "cat-old",
+            Description = "NOTEBOOK",
+            PurchaseDate = purchaseDate,
+            TotalAmount = 3000m,
+            InstallmentAmount = 1000m,
+            InstallmentNumber = number,
+            TotalInstallments = 3,
+            ParentTransactionId = number == 1 ? null : "tx1"
+        }).ToList();
+
+        foreach (var installment in installments)
+            _ccTransactionRepo.GetByIdAsync(installment.Id).Returns(installment);
+        _ccTransactionRepo.GetByParentAsync(UserId, "tx1").Returns(installments.Skip(1).ToList());
+        return installments;
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_WithClosedAndPaidInvoices_ShouldChangeOnlyCategoryOfEveryInstallment()
+    {
+        // Arrange
+        var installments = SetupPurchaseAcrossClosedInvoices();
+
+        // Act: a partir de qualquer parcela
+        await _service.UpdateCategoryAsync(UserId, "tx2", "cat-new");
+
+        // Assert: todas as parcelas com a nova categoria; valor, parcela, data e descrição intactos
+        Assert.All(installments, installment =>
+        {
+            Assert.Equal("cat-new", installment.CategoryId);
+            Assert.Equal(3000m, installment.TotalAmount);
+            Assert.Equal(1000m, installment.InstallmentAmount);
+            Assert.Equal("NOTEBOOK", installment.Description);
+            Assert.Equal(new DateTime(2026, 9, 10, 0, 0, 0, DateTimeKind.Utc), installment.PurchaseDate);
+        });
+        await _ccTransactionRepo.Received(3).UpdateAsync(Arg.Any<CreditCardTransaction>());
+        await _unitOfWorkMock.Received(1).SaveChangesAsync();
+
+        // Assert: as faturas não são lidas nem recalculadas
+        await _invoiceRepo.DidNotReceiveWithAnyArgs().GetByIdAsync(default!);
+        await _invoiceServiceMock.DidNotReceiveWithAnyArgs().RecalculateTotalAsync(default!, default!);
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_ShouldSkipDeletedInstallments()
+    {
+        // Arrange
+        var installments = SetupPurchaseAcrossClosedInvoices();
+        installments[2].IsDeleted = true;
+
+        // Act
+        await _service.UpdateCategoryAsync(UserId, "tx1", "cat-new");
+
+        // Assert
+        Assert.Equal("cat-old", installments[2].CategoryId);
+        await _ccTransactionRepo.Received(2).UpdateAsync(Arg.Any<CreditCardTransaction>());
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_WithPurchaseOfOtherUserOrDeleted_ShouldThrowKeyNotFound()
+    {
+        // Arrange
+        var installments = SetupPurchaseAcrossClosedInvoices();
+        installments[0].UserId = "other-user";
+        installments[1].IsDeleted = true;
+
+        // Act & Assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.UpdateCategoryAsync(UserId, "tx1", "cat-new"));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.UpdateCategoryAsync(UserId, "tx2", "cat-new"));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.UpdateCategoryAsync(UserId, "missing", "cat-new"));
+        await _ccTransactionRepo.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_FromTheScreen_ShouldStillRefuseClosedInvoices()
+    {
+        // Arrange: a exceção vale só para a troca de categoria; a edição completa continua bloqueada
+        SetupPurchaseAcrossClosedInvoices();
+        _invoiceRepo.GetByIdAsync("inv1").Returns(new CreditCardInvoice { Id = "inv1", UserId = UserId, Status = InvoiceStatus.Paid });
+        _invoiceRepo.GetByIdAsync("inv2").Returns(new CreditCardInvoice { Id = "inv2", UserId = UserId, Status = InvoiceStatus.Closed });
+        _invoiceRepo.GetByIdAsync("inv3").Returns(new CreditCardInvoice { Id = "inv3", UserId = UserId, Status = InvoiceStatus.Open });
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpdateAsync(UserId, "tx3",
+            new UpdateCreditCardTransactionRequestDto { CategoryId = "cat-new", Description = "NOTEBOOK", TotalAmount = 3000m }));
+    }
+
     [Fact]
     public async Task DeleteAsync_WithParentTransaction_ShouldSoftDeleteAllInstallments()
     {

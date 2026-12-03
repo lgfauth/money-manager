@@ -13,7 +13,7 @@ import { apiClient } from "@/lib/api-client";
 import { ApiClientError, getApiErrorMessage } from "@/lib/api-errors";
 import { invalidateFinancialSummaries, queryKeys } from "@/lib/query-client";
 import { streamAssistantQuestion } from "@/lib/assistant-stream";
-import { toChatMessages } from "@/lib/assistant-display";
+import { normalizeAction, toChatMessages } from "@/lib/assistant-display";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AssistantChatMessage,
@@ -22,6 +22,7 @@ import type {
   AssistantFeedbackDto,
   AssistantFeedbackRequestDto,
   AssistantPendingActionDto,
+  ConfirmAssistantActionRequestDto,
   AssistantQuotaDto,
   AssistantStreamEvent,
 } from "@/types/assistant";
@@ -146,7 +147,7 @@ export function useAssistantChat() {
           }
           case "pending_action": {
             const { action } = streamEvent.data;
-            update((message) => ({ ...message, actions: [...message.actions, action] }));
+            update((message) => ({ ...message, actions: [...message.actions, normalizeAction(action)] }));
             break;
           }
           case "text_delta": {
@@ -389,14 +390,37 @@ function updateAction(
 
 type ActionDecision = "confirm" | "cancel";
 
+/** Proposta a decidir; num lote, transactionIds escolhe as transações a confirmar (sem a lista, todas). */
+export interface AssistantActionDecisionVariables {
+  actionId: string;
+  transactionIds?: string[];
+}
+
+/** Mensagem do aviso depois de confirmar: uma categoria ou o total aplicado do lote. */
+function confirmationToast(action: AssistantPendingActionDto) {
+  if (action.type !== "RecategorizeBatch") {
+    toast.success("Categoria alterada.");
+    return;
+  }
+
+  const applied = action.items.filter((item) => item.status === "Applied").length;
+  if (applied === 0) toast.error("Nenhuma categoria foi alterada.");
+  else toast.success(applied === 1 ? "1 categoria alterada." : `${applied} categorias alteradas.`);
+}
+
 function useAssistantActionDecision(decision: ActionDecision) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (actionId: string) =>
-      apiClient.post<AssistantPendingActionDto>(
-        `/api/assistant/actions/${encodeURIComponent(actionId)}/${decision}`
-      ),
-    onSuccess: (action) => {
+    mutationFn: ({ actionId, transactionIds }: AssistantActionDecisionVariables) => {
+      const body: ConfirmAssistantActionRequestDto | undefined =
+        decision === "confirm" && transactionIds ? { transactionIds } : undefined;
+      return apiClient.post<AssistantPendingActionDto>(
+        `/api/assistant/actions/${encodeURIComponent(actionId)}/${decision}`,
+        body
+      );
+    },
+    onSuccess: (response) => {
+      const action = normalizeAction(response);
       updateAction(action.id, () => action);
       if (decision === "confirm" && action.status === "Confirmed") {
         // A categoria mudou: listas, faturas, painel e relatórios precisam recarregar
@@ -404,10 +428,10 @@ function useAssistantActionDecision(decision: ActionDecision) {
         queryClient.invalidateQueries({ queryKey: ["credit-card-transactions"] });
         queryClient.invalidateQueries({ queryKey: queryKeys.creditCards });
         invalidateFinancialSummaries(queryClient);
-        toast.success("Categoria alterada.");
+        confirmationToast(action);
       }
     },
-    onError: (error, actionId) => {
+    onError: (error, { actionId }) => {
       const statusCode = error instanceof ApiClientError ? error.statusCode : undefined;
       if (statusCode === 403) queryClient.invalidateQueries({ queryKey: queryKeys.subscription });
 

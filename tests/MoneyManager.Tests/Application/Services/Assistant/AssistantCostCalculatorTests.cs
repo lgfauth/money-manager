@@ -111,14 +111,15 @@ public class AssistantCostCalculatorTests
     }
 
     [Fact]
-    public void AssistantOptions_Default_ShouldAllow5000OutputTokens()
+    public void AssistantOptions_Default_ShouldAllow8000OutputTokens()
     {
         // Act
         var options = new AssistantOptions();
 
         // Assert — especificação 010: espaço para propor várias recategorizações numa resposta
-        Assert.Equal(5000, options.MaxOutputTokens);
-        Assert.Equal(25, options.MaxRecategorizationsPerAnswer);
+        Assert.Equal(8000, options.MaxOutputTokens);
+        Assert.Equal(18, options.MaxRecategorizationsPerAnswer);
+        Assert.Equal(60, options.TimeoutSeconds);
     }
 
     [Fact]
@@ -136,12 +137,12 @@ public class AssistantCostCalculatorTests
         // Assert — o modelo padrão das configurações iniciais precisa ter preço
         Assert.True(calculator.HasPricing(AnthropicSettings.DefaultModel));
         Assert.Equal(6, options.MaxIterations);
-        Assert.Equal(30, options.TimeoutSeconds);
+        Assert.Equal(60, options.TimeoutSeconds);
         Assert.Equal(2, options.MaxRetries);
         Assert.Equal(10, options.HistoryMessages);
         Assert.Equal(500, options.MaxQuestionLength);
-        Assert.Equal(5000, options.MaxOutputTokens);
-        Assert.Equal(25, options.MaxRecategorizationsPerAnswer);
+        Assert.Equal(8000, options.MaxOutputTokens);
+        Assert.Equal(18, options.MaxRecategorizationsPerAnswer);
         Assert.All(options.Pricing.Values, price =>
         {
             Assert.True(price.InputPerMillionTokens > 0);

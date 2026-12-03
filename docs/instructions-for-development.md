@@ -223,8 +223,8 @@ Destaques:
   (`{ version }`, validado por `AssistantConsentValidator`) registra o aceite em `UserSettings`
   (`400` se a versão não for a atual). As duas exigem premium. O loop chama o modelo, executa as ferramentas pedidas em
   paralelo e devolve os resultados (`is_error` nos erros de argumento) até a resposta só com
-  texto, até `Assistant:MaxIterations` voltas ou `Assistant:TimeoutSeconds` segundos; cada
-  chamada ao modelo tem até `Assistant:MaxOutputTokens` tokens de saída (5000). Falha do
+  texto, até `Assistant:MaxIterations` voltas (6) ou `Assistant:TimeoutSeconds` segundos (60); cada
+  chamada ao modelo tem até `Assistant:MaxOutputTokens` tokens de saída (8000). Falha do
   provedor, recusa do modelo, resposta cortada (`max_tokens`), limite de voltas e tempo esgotado
   viram resposta amigável com status `Error` ou `Timeout` e `ErrorCode`. Recusa fora do domínio
   é reconhecida pelo marcador `[FORA_DO_DOMINIO]`, pedido no contexto de cada pergunta e
@@ -261,16 +261,26 @@ Destaques:
   quando o usuário clica no cartão. `POST /api/assistant/actions/{id}/confirm` exige premium,
   confere dono (`404` para inexistente ou de outro usuário), situação e prazo (`409` com mensagem
   própria para cancelada ou expirada), confere de novo a transação e a categoria (`409` se a
-  transação mudou de categoria depois da proposta, foi excluída, se a categoria não existe mais
-  ou se alguma parcela está em fatura fechada, paga ou vencida) e grava pelo mesmo caminho da
-  edição manual (`ITransactionService.UpdateAsync` ou `ICreditCardTransactionService.UpdateAsync`,
-  que muda todas as parcelas da compra). A troca `Pending → Confirmed` é atômica no banco
+  transação mudou de categoria depois da proposta, foi excluída ou se a categoria não existe mais)
+  e grava sem mudar valores: transação de conta pela edição manual com os mesmos dados
+  (`ITransactionService.UpdateAsync`); compra de cartão por `ICreditCardTransactionService.UpdateCategoryAsync`,
+  que muda só a categoria de todas as parcelas, mesmo em faturas fechadas, pagas ou vencidas, sem
+  tocar em valor, datas, descrição nem total das faturas (especificação 010; a edição completa da
+  tela, `UpdateAsync`, continua bloqueando faturas fechadas). A troca `Pending → Confirmed` é atômica no banco
   (`TryChangeStatusAsync`) e acontece antes da gravação, então duas confirmações simultâneas
   gravam uma vez só; se a gravação falhar, a proposta volta a `Pending`. Confirmar de novo devolve
   o mesmo resultado sem gravar. `POST /api/assistant/actions/{id}/cancel` cancela a proposta
   pendente (idempotente; vencida volta como `Expired`; já confirmada → `409`). As duas devolvem o
   cartão (`AssistantPendingActionResponseDto`); `AssistantActionConflictException` vira `409` no
-  `ExceptionHandlingMiddleware`.
+  `ExceptionHandlingMiddleware`. Num lote (`RecategorizeBatch`, especificação 010), a confirmação
+  aceita o corpo opcional `{ transactionIds }` (`ConfirmAssistantActionRequestDto`, validado por
+  `ConfirmAssistantActionRequestValidator`: lista vazia, id malformado ou mais de 50 → `400`; sem
+  corpo, todas as transações; id fora do lote → `400`). Depois da mesma reserva atômica, cada item
+  selecionado é conferido de novo e gravado pela edição manual: conflito marca só o item como
+  `Failed`, com o motivo, e erro inesperado marca `Failed` com mensagem genérica e vai para o
+  próximo; os não selecionados ficam `NotSelected`. A situação é gravada depois de cada item
+  (`UpdateItemsAsync`), e o lote **não** volta a `Pending`, porque parte dele pode já ter sido
+  gravada. Na proposta individual o corpo é ignorado.
 - **Importação de fatura de cartão por IA** (`CreditCardInvoiceImports` →
   `CreditCardInvoiceImportService`) — upload multipart (`creditCardId` + `files`) de
   **um PDF** (até 20 MB) ou de **1 a 10 imagens** JPEG/PNG/WebP (até 10 MB cada, 40 MB no
@@ -696,11 +706,11 @@ nome, lida direto do repositório, sem criar fatura nem atualizar status), `list
 (`ListCategoriesTool`: categorias ativas com id e tipo), `detectar_recorrencias`
 (`DetectRecurrencesTool`: lançamentos com a mesma descrição normalizada em todos os últimos N meses
 completos, de 2 a 12, padrão 3, com valor a até 10% da mediana; parcelas ficam de fora) e a
-ferramenta de escrita registrada, `propor_recategorizacao` (`ProposeRecategorizationTool`: recebe o id da
+ferramenta de escrita de uma transação, `propor_recategorizacao` (`ProposeRecategorizationTool`: recebe o id da
 transação, devolvido por `buscar_transacoes`, e o da categoria, devolvido por `listar_categorias`;
 confere dono, compatibilidade e se a transação pode ser editada, pelas regras de
 `AssistantRecategorization`, e grava só a proposta pendente, sem tocar na transação). Uma
-resposta propõe no máximo `Assistant:MaxRecategorizationsPerAnswer` transações (padrão 25),
+resposta propõe no máximo `Assistant:MaxRecategorizationsPerAnswer` transações (padrão 18),
 controladas pelo `AssistantProposalBudget` que o loop cria a cada pergunta e entrega às ferramentas
 no `ToolContext`: só a proposta criada consome o teto, e, depois dele, a ferramenta responde
 `not_allowed` pedindo ao modelo que avise o usuário quantas transações ficaram de fora.
@@ -708,8 +718,9 @@ no `ToolContext`: só a proposta criada consome o teto, e, depois dele, a ferram
 vez: recebe grupos (`novaCategoriaId` + `transacaoIds`, no máximo 50 transações), confere cada
 transação pelas mesmas regras, deixa as inválidas fora do lote com o motivo devolvido ao modelo,
 inclui só as que cabem no teto da resposta (o resto é informado ao modelo para o aviso) e grava
-uma única proposta `RecategorizeBatch`. Ela **ainda não é registrada** na API Operacional: só fica
-disponível ao modelo quando o cartão de lote existir no Web. A confirmação e o cancelamento ficam
+uma única proposta `RecategorizeBatch`, exibida no Web como um cartão com a lista e seleção por
+linha. As descrições das duas ferramentas indicam uma para uma transação e a outra para duas ou
+mais. A confirmação e o cancelamento ficam
 em `AssistantActionService`; o DTO da proposta (`AssistantPendingActionResponseDto`) traz os itens
 do lote em `Items`, vazio na proposta individual. O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas

@@ -17,7 +17,8 @@ public sealed class ProposeRecategorizationToolArguments
 }
 
 /// <summary>
-/// <c>propor_recategorizacao</c>: única ferramenta de escrita. Confere que a transação (de conta ou
+/// <c>propor_recategorizacao</c>: ferramenta de escrita para uma transação (para várias, existe
+/// <c>propor_recategorizacoes</c>, especificação 010). Confere que a transação (de conta ou
 /// de cartão) e a categoria são do usuário e compatíveis e grava só a proposta pendente, com o antes
 /// e o depois e prazo de <see cref="AssistantActionService.ActionLifetime"/>. A transação não é
 /// alterada: a gravação acontece quando o usuário confirma no cartão
@@ -43,7 +44,8 @@ public class ProposeRecategorizationTool : AssistantTool<ProposeRecategorization
     public override string Name => ToolName;
 
     public override string Description =>
-        "Propõe trocar a categoria de uma transação de conta ou de uma compra de cartão. Não altera " +
+        "Propõe trocar a categoria de UMA transação de conta ou compra de cartão. Para duas ou mais " +
+        "transações, use propor_recategorizacoes, numa chamada só. Não altera " +
         "nada: o usuário vê um cartão com o antes e o depois e precisa clicar em Confirmar, em até 10 " +
         "minutos. Use só quando o usuário pedir explicitamente para mudar a categoria. Obtenha o id da " +
         "transação com buscar_transacoes e o id da categoria com listar_categorias. Compra parcelada " +

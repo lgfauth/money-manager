@@ -13,6 +13,16 @@ public interface ICreditCardTransactionService
     Task<IEnumerable<CreditCardTransactionResponseDto>> GetAllAsync(string userId);
     Task<IEnumerable<CreditCardTransactionResponseDto>> GetByCardAsync(string userId, string creditCardId);
     Task<IEnumerable<CreditCardTransactionResponseDto>> UpdateAsync(string userId, string id, UpdateCreditCardTransactionRequestDto request);
+
+    /// <summary>
+    /// Muda só a categoria da compra, em todas as parcelas, inclusive as de faturas fechadas, pagas ou
+    /// vencidas. Valor, parcelas, datas, descrição e total das faturas não são tocados. Usado pela
+    /// confirmação de recategorização do assistente (especificação 010); a edição pela tela continua em
+    /// <see cref="UpdateAsync"/>, que bloqueia faturas fechadas. Compra inexistente, excluída ou de
+    /// outro usuário: <see cref="KeyNotFoundException"/>.
+    /// </summary>
+    Task UpdateCategoryAsync(string userId, string id, string categoryId);
+
     Task DeleteAsync(string userId, string id);
 }
 
@@ -213,6 +223,47 @@ public class CreditCardTransactionService : ICreditCardTransactionService
 
         var transactions = (await _unitOfWork.CreditCardTransactions.GetByCardAsync(userId, creditCardId)).ToList();
         return await BuildDtosAsync(userId, transactions);
+    }
+
+    public async Task UpdateCategoryAsync(string userId, string id, string categoryId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(categoryId);
+        _processLogger.AddStep("Updating credit card purchase category", new Dictionary<string, object?>
+        {
+            ["transactionId"] = id
+        });
+
+        var transaction = await _unitOfWork.CreditCardTransactions.GetByIdAsync(id);
+        if (transaction == null || transaction.UserId != userId || transaction.IsDeleted)
+            throw new KeyNotFoundException("Transaction not found");
+
+        // Todas as parcelas da compra, como na edição; nenhuma conferência de fatura, porque só a categoria muda
+        var parentId = transaction.ParentTransactionId ?? transaction.Id;
+        var installments = new List<CreditCardTransaction> { transaction };
+        if (transaction.ParentTransactionId != null)
+        {
+            var parent = await _unitOfWork.CreditCardTransactions.GetByIdAsync(parentId);
+            if (parent != null && !parent.IsDeleted && parent.UserId == userId)
+                installments.Add(parent);
+        }
+
+        var siblings = await _unitOfWork.CreditCardTransactions.GetByParentAsync(userId, parentId) ?? [];
+        installments.AddRange(siblings.Where(sibling => !sibling.IsDeleted && sibling.UserId == userId));
+
+        foreach (var installment in installments.DistinctBy(item => item.Id))
+        {
+            installment.CategoryId = categoryId;
+            installment.UpdatedAt = DateTime.UtcNow;
+            await _unitOfWork.CreditCardTransactions.UpdateAsync(installment);
+        }
+
+        await _unitOfWork.SaveChangesAsync();
+
+        _processLogger.AddStep("Credit card purchase category updated", new Dictionary<string, object?>
+        {
+            ["transactionId"] = id,
+            ["installmentsUpdated"] = installments.DistinctBy(item => item.Id).Count()
+        });
     }
 
     public async Task<IEnumerable<CreditCardTransactionResponseDto>> UpdateAsync(string userId, string id, UpdateCreditCardTransactionRequestDto request)

@@ -55,12 +55,53 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
   const acceptConsent = useAcceptAssistantConsent();
   const [question, setQuestion] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const anchoredKeyRef = useRef<string | null>(null);
+  const expectedScrollTopRef = useRef<number | null>(null);
+  const userScrolledRef = useRef(false);
 
-  // Acompanha o texto que chega aos poucos e leva ao fim da conversa reaberta
+  // Âncora: a última resposta do assistente (ou a última mensagem, se ainda não houver resposta)
+  let anchorIndex = messages.length - 1;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index].role === "assistant") {
+      anchorIndex = index;
+      break;
+    }
+  }
+  const anchorMessage = anchorIndex >= 0 ? messages[anchorIndex] : undefined;
+  const anchorKey = anchorMessage?.id ?? null;
+  const isAnswerStreaming = anchorMessage?.status === "streaming";
+
+  // Mantém o topo da última resposta no alto do painel, para a leitura começar do início dela
+  // (e não do fim, onde ficam tabelas e cartões de confirmação). Vale para a resposta nova, que
+  // vai descendo enquanto chega, e para a conversa reaberta. Se o usuário rolar, o painel para de
+  // se mover sozinho até a próxima pergunta.
   useEffect(() => {
-    const element = scrollRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [messages, view]);
+    const container = scrollRef.current;
+    const anchor = anchorRef.current;
+    if (!container || !anchor || !anchorKey) {
+      // Lista fora da tela (histórico, carregando): ao voltar, ancora de novo
+      anchoredKeyRef.current = null;
+      return;
+    }
+
+    const isNewAnchor = anchoredKeyRef.current !== anchorKey;
+    if (isNewAnchor) userScrolledRef.current = false;
+    if (!isNewAnchor && (!isAnswerStreaming || userScrolledRef.current)) return;
+
+    anchoredKeyRef.current = anchorKey;
+    const offset = anchor.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    container.scrollTop += offset - 16;
+    expectedScrollTopRef.current = container.scrollTop;
+  }, [open, messages, view, anchorKey, isAnswerStreaming]);
+
+  // Rolagem que o painel não fez (roda do mouse, toque, teclado, barra) é do usuário
+  const handleScroll = () => {
+    const container = scrollRef.current;
+    const expected = expectedScrollTopRef.current;
+    if (!container || expected === null) return;
+    if (Math.abs(container.scrollTop - expected) > 2) userScrolledRef.current = true;
+  };
 
   const close = () => onOpenChange(false);
   const remaining = quota?.remaining ?? 0;
@@ -108,7 +149,7 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
     }
 
     return (
-      <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-4">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 ? (
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -129,8 +170,10 @@ export function AssistantPanel({ open, onOpenChange, quota, isQuotaLoading }: As
             </div>
           </div>
         ) : (
-          messages.map((message) => (
-            <AssistantMessageItem key={message.id} message={message} onNavigate={close} />
+          messages.map((message, index) => (
+            <div key={message.id} ref={index === anchorIndex ? anchorRef : undefined}>
+              <AssistantMessageItem message={message} onNavigate={close} />
+            </div>
           ))
         )}
       </div>

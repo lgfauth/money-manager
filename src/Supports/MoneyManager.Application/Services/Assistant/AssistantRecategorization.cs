@@ -22,8 +22,9 @@ internal sealed record AssistantRecategorizationTarget(
 /// Regras comuns à proposta (<c>propor_recategorizacao</c>) e à confirmação de uma
 /// recategorização. Seguem a edição manual da tela: transação de conta aceita categoria do mesmo
 /// tipo (receita ou despesa) e transferência não tem categoria; compra de cartão aceita categoria de
-/// despesa e, se for parcelada, muda em todas as parcelas, desde que nenhuma esteja em fatura
-/// fechada, paga ou vencida.
+/// despesa e, se for parcelada, muda em todas as parcelas. Exceção à tela (especificação 010): a
+/// compra com parcelas em faturas fechadas, pagas ou vencidas também pode mudar de categoria, porque
+/// a confirmação muda só a categoria (<c>ICreditCardTransactionService.UpdateCategoryAsync</c>).
 /// </summary>
 internal static class AssistantRecategorization
 {
@@ -33,8 +34,6 @@ internal static class AssistantRecategorization
     public const string CategoryNotFoundMessage = "A categoria não foi encontrada.";
     public const string TransferMessage = "Transferências entre contas não têm categoria.";
     public const string AccountNotFoundMessage = "A conta da transação não existe mais.";
-    public const string ClosedInvoiceMessage =
-        "A compra tem parcelas em faturas fechadas, pagas ou vencidas, por isso a categoria não pode ser alterada.";
 
     /// <summary>
     /// Transação de conta ou compra de cartão não excluída do usuário. Id malformado, inexistente,
@@ -124,52 +123,21 @@ internal static class AssistantRecategorization
     }
 
     /// <summary>
-    /// Motivo de a transação não poder ser editada agora, pela mesma regra da edição manual; nulo
-    /// quando pode: a conta da transação existe e nenhuma parcela da compra está em fatura fechada,
-    /// paga ou vencida.
+    /// Motivo de a transação não poder ter a categoria alterada agora; nulo quando pode. Transação de
+    /// conta precisa da conta existente e não pode ser transferência. Compra de cartão pode mudar de
+    /// categoria mesmo com parcelas em faturas fechadas, pagas ou vencidas (decisão da especificação
+    /// 010): a confirmação muda só a categoria, sem tocar em valor, datas nem total das faturas.
     /// </summary>
     public static async Task<string?> CheckEditableAsync(IUnitOfWork unitOfWork, string userId, AssistantRecategorizationTarget target)
     {
-        if (target.Source == AssistantTransactionSource.Account)
-        {
-            var transaction = target.AccountTransaction!;
-            if (transaction.Type == TransactionType.Transfer)
-                return TransferMessage;
+        if (target.Source != AssistantTransactionSource.Account)
+            return null;
 
-            var account = await unitOfWork.Accounts.GetByIdAsync(transaction.AccountId);
-            return account is null || account.UserId != userId || account.IsDeleted ? AccountNotFoundMessage : null;
-        }
+        var transaction = target.AccountTransaction!;
+        if (transaction.Type == TransactionType.Transfer)
+            return TransferMessage;
 
-        foreach (var installment in await LoadInstallmentsAsync(unitOfWork, userId, target.CardTransaction!))
-        {
-            var invoice = string.IsNullOrEmpty(installment.InvoiceId)
-                ? null
-                : await unitOfWork.CreditCardInvoices.GetByIdAsync(installment.InvoiceId);
-            if (invoice is null || invoice.IsDeleted || invoice.Status is not (InvoiceStatus.Open or InvoiceStatus.Pending))
-                return ClosedInvoiceMessage;
-        }
-
-        return null;
-    }
-
-    /// <summary>Todas as parcelas da compra, reunidas como na edição manual de compra de cartão.</summary>
-    private static async Task<List<CreditCardTransaction>> LoadInstallmentsAsync(
-        IUnitOfWork unitOfWork,
-        string userId,
-        CreditCardTransaction transaction)
-    {
-        var parentId = transaction.ParentTransactionId ?? transaction.Id;
-        var siblings = await unitOfWork.CreditCardTransactions.GetByParentAsync(userId, parentId) ?? [];
-
-        var installments = new List<CreditCardTransaction> { transaction };
-        if (transaction.ParentTransactionId is not null)
-        {
-            var parent = await unitOfWork.CreditCardTransactions.GetByIdAsync(parentId);
-            if (parent is not null && !parent.IsDeleted && parent.UserId == userId)
-                installments.Add(parent);
-        }
-
-        installments.AddRange(siblings.Where(sibling => sibling.Id != transaction.Id && !sibling.IsDeleted));
-        return installments.DistinctBy(item => item.Id).ToList();
+        var account = await unitOfWork.Accounts.GetByIdAsync(transaction.AccountId);
+        return account is null || account.UserId != userId || account.IsDeleted ? AccountNotFoundMessage : null;
     }
 }

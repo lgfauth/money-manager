@@ -251,21 +251,25 @@ public class ProposeRecategorizationToolTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WithInstallmentInClosedInvoice_ShouldRefuseLikeManualEdit()
+    public async Task ExecuteAsync_WithInstallmentInClosedOrPaidInvoice_ShouldStillPropose()
     {
-        // Arrange: a segunda parcela está numa fatura paga
+        // Arrange: especificação 010 — a segunda parcela está numa fatura paga e a primeira numa
+        // fechada; só a categoria muda na confirmação, então a proposta é criada
         var shopping = _scenario.AddCategory(UserId, "Compras");
         var home = _scenario.AddCategory(UserId, "Casa");
         var installments = _scenario.AddCardPurchase(UserId, shopping.Id, installments: 3);
+        _scenario.Invoices.Single(i => i.Id == installments[0].InvoiceId).Status = InvoiceStatus.Closed;
         _scenario.Invoices.Single(i => i.Id == installments[1].InvoiceId).Status = InvoiceStatus.Paid;
 
         // Act
         var result = await RunAsync(installments[2].Id, home.Id);
 
         // Assert
-        Assert.Equal(AssistantToolErrorCodes.NotAllowed, result.ErrorCode);
-        Assert.Contains("faturas fechadas", result.ModelContent);
-        AssertNothingWritten();
+        Assert.False(result.IsError);
+        var action = Assert.Single(_scenario.Actions);
+        Assert.Equal(3, action.Payload.Installments);
+        Assert.Equal("Casa", action.Payload.ToCategoryName);
+        _scenario.UnitOfWork.CreditCardTransactions.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
     }
 
     [Theory]
@@ -346,7 +350,7 @@ public class ProposeRecategorizationToolTests
         Assert.True(result.IsError);
         Assert.Equal(AssistantToolErrorCodes.NotAllowed, result.ErrorCode);
         var error = AssistantToolScenario.ParseContent(result).GetProperty("erro").GetString();
-        Assert.Contains("Limite de 25 transações", error);
+        Assert.Contains($"Limite de {AssistantProposalBudget.DefaultLimit} transações", error);
         Assert.Contains("avise o usuário", error);
         Assert.Null(transaction.CategoryId);
         AssertNothingWritten();

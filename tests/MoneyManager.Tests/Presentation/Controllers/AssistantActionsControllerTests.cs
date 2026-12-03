@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services.Assistant;
+using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Exceptions;
 using MoneyManager.Presentation.Controllers;
 using NSubstitute;
@@ -21,7 +23,7 @@ public class AssistantActionsControllerTests
 
     public AssistantActionsControllerTests()
     {
-        _controller = new AssistantActionsController(_service)
+        _controller = new AssistantActionsController(_service, new ConfirmAssistantActionRequestValidator())
         {
             ControllerContext = new ControllerContext
             {
@@ -45,6 +47,61 @@ public class AssistantActionsControllerTests
 
         // Assert
         Assert.Same(card, Assert.IsType<OkObjectResult>(result).Value);
+    }
+
+    [Fact]
+    public async Task Confirm_WithSelection_ShouldPassSelectedTransactionsToService()
+    {
+        // Arrange
+        var request = new ConfirmAssistantActionRequestDto { TransactionIds = ["64b7f0c2a1b2c3d4e5f60720", "64b7f0c2a1b2c3d4e5f60721"] };
+        var card = new AssistantPendingActionResponseDto { Id = ActionId, Status = "Confirmed" };
+        _service.ConfirmAsync(UserId, ActionId, Arg.Any<IReadOnlyCollection<string>?>()).Returns(card);
+
+        // Act
+        var result = await _controller.Confirm(ActionId, request);
+
+        // Assert
+        Assert.Same(card, Assert.IsType<OkObjectResult>(result).Value);
+        await _service.Received(1).ConfirmAsync(UserId, ActionId, Arg.Is<IReadOnlyCollection<string>?>(ids =>
+            ids != null && ids.SequenceEqual(request.TransactionIds!)));
+    }
+
+    [Fact]
+    public async Task Confirm_WithoutBody_ShouldConfirmEverything()
+    {
+        // Act
+        await _controller.Confirm(ActionId, null);
+
+        // Assert
+        await _service.Received(1).ConfirmAsync(UserId, ActionId, null);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("abc")]
+    public async Task Confirm_WithInvalidSelection_ShouldReturnBadRequestWithoutCallingService(string? id)
+    {
+        // Arrange: lista vazia ou id malformado
+        List<string> ids = id is null ? [] : [id];
+
+        // Act
+        var result = await _controller.Confirm(ActionId, new ConfirmAssistantActionRequestDto { TransactionIds = ids });
+
+        // Assert
+        Assert.IsType<BadRequestObjectResult>(result);
+        await _service.DidNotReceiveWithAnyArgs().ConfirmAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task Confirm_WithIdOutsideBatch_ShouldLetMiddlewareAnswerBadRequest()
+    {
+        // Arrange: o ExceptionHandlingMiddleware responde 400 para InvalidOperationException
+        _service.ConfirmAsync(UserId, ActionId, Arg.Any<IReadOnlyCollection<string>?>())
+            .ThrowsAsync(new InvalidOperationException(AssistantActionService.ItemNotInBatchMessage));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _controller.Confirm(
+            ActionId, new ConfirmAssistantActionRequestDto { TransactionIds = ["64b7f0c2a1b2c3d4e5f60722"] }));
     }
 
     [Fact]

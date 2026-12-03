@@ -727,13 +727,22 @@ A tool that changes user data never writes the change itself. `propor_recategori
    `AssistantMessage.ActionProposals`, so the history can still show it after the TTL index
    removes an expired pending proposal. The model content says nothing was changed yet.
 3. The change is applied by `AssistantActionService.ConfirmAsync`, outside the LLM loop, through
-   the same service the UI uses for the manual edit (`ITransactionService`,
-   `ICreditCardTransactionService`). Re-check everything, reserve the action atomically
+   the transaction services and never changing amounts: account transactions go through the manual
+   edit (`ITransactionService.UpdateAsync`, same data, new category); card purchases go through
+   `ICreditCardTransactionService.UpdateCategoryAsync`, which changes only the category of every
+   installment, even in closed or paid invoices (the full screen edit still refuses those).
+   Re-check everything, reserve the action atomically
    (`TryChangeStatusAsync(Pending → Confirmed)`) **before** writing, roll the reservation back if
    the write fails, and return the stored result on a repeated confirmation (idempotent).
 4. Refusals after the proposal (expired, cancelled, data changed) throw
    `AssistantActionConflictException` (`409`) and write nothing.
 5. Tests must assert the tool never writes to the target entity.
+6. For many changes at once, follow `propor_recategorizacoes` (`ProposeRecategorizationsTool`):
+   one call creates one action with `Items`, invalid items stay out with their reason (they do not
+   fail the call), and only what fits in the proposal budget is reserved. Its confirmation
+   (`ConfirmAsync` with optional `transactionIds`) applies item by item, marks each item
+   `Applied`/`Failed`/`NotSelected`, saves after every item (`UpdateItemsAsync`) and never rolls the
+   batch back to `Pending`, because part of it may already be written.
 
 ---
 

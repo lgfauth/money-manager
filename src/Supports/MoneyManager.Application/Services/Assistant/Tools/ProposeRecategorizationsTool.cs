@@ -56,7 +56,11 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
     public override string Name => ToolName;
 
     public override string Description =>
-        "Propõe trocar a categoria de duas ou mais transações de conta ou compras de cartão de uma vez. " +
+        "Propõe trocar a categoria de duas ou mais transações de conta ou compras de cartão de uma vez, " +
+        "numa chamada só (para uma transação, use propor_recategorizacao). Prefira esta ferramenta a " +
+        "várias chamadas de propor_recategorizacao. Não busque todas as transações antes de propor: " +
+        $"assim que uma busca trouxer transações a mudar, proponha as que ela trouxe (até {AssistantProposalBudget.DefaultLimit} por " +
+        "resposta) e diga quantas ficaram para depois. " +
         "Não altera nada: o usuário vê um único cartão com a lista, escolhe as transações e precisa " +
         "clicar em Confirmar, em até 10 minutos. Use só quando o usuário pedir explicitamente para " +
         "mudar categorias. Agrupe as transações pela nova categoria. Obtenha os ids das transações com " +

@@ -27,6 +27,9 @@ internal sealed class AssistantRecategorizationScenario
     public List<CreditCardInvoice> Invoices { get; } = [];
     public List<AssistantPendingAction> Actions { get; } = [];
 
+    /// <summary>Situação dos itens gravada em cada chamada a <c>UpdateItemsAsync</c>, na ordem.</summary>
+    public List<List<AssistantRecategorizationItemStatus>> ItemUpdates { get; } = [];
+
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
 
     public DateTime Now => Time.GetUtcNow().UtcDateTime;
@@ -87,6 +90,21 @@ internal sealed class AssistantRecategorizationScenario
                 action.ResolvedAt = call.ArgAt<DateTime?>(4);
                 action.UpdatedAt = call.ArgAt<DateTime>(5);
                 return true;
+            });
+        actions.UpdateItemsAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<AssistantRecategorizationItem>>(), Arg.Any<DateTime>())
+            .Returns(call =>
+            {
+                var items = call.ArgAt<IReadOnlyList<AssistantRecategorizationItem>>(2);
+                ItemUpdates.Add(items.Select(item => item.Status).ToList());
+                var action = Actions.FirstOrDefault(a => a.Id == call.ArgAt<string>(0) && a.UserId == call.ArgAt<string>(1));
+                if (action is not null)
+                {
+                    action.Items = items.Select(CloneItem).ToList();
+                    action.UpdatedAt = call.ArgAt<DateTime>(3);
+                }
+
+                return Task.CompletedTask;
             });
         UnitOfWork.AssistantPendingActions.Returns(actions);
     }
@@ -212,6 +230,53 @@ internal sealed class AssistantRecategorizationScenario
         return action;
     }
 
+    /// <summary>
+    /// Lote pendente com uma transação por item, todas indo para <paramref name="to"/>; a categoria
+    /// atual de cada item é a da transação no momento.
+    /// </summary>
+    public AssistantPendingAction AddBatchAction(
+        string userId,
+        Category to,
+        IEnumerable<(string TransactionId, AssistantTransactionSource Source, string? FromCategoryId)> items,
+        AssistantPendingActionStatus status = AssistantPendingActionStatus.Pending,
+        DateTime? expiresAt = null)
+    {
+        var action = new AssistantPendingAction
+        {
+            UserId = userId,
+            ConversationId = NewId(),
+            MessageId = NewId(),
+            Type = AssistantPendingActionType.RecategorizeBatch,
+            Status = status,
+            Items = items.Select(item => new AssistantRecategorizationItem
+            {
+                Payload = new AssistantRecategorizationPayload
+                {
+                    Source = item.Source,
+                    TransactionId = item.TransactionId,
+                    Description = "UBER *TRIP",
+                    Amount = 27.40m,
+                    FromCategoryId = item.FromCategoryId,
+                    FromCategoryName = "Sem categoria",
+                    ToCategoryId = to.Id,
+                    ToCategoryName = to.Name
+                }
+            }).ToList(),
+            ExpiresAt = expiresAt ?? Now.AddMinutes(5),
+            CreatedAt = Now.AddMinutes(-5),
+            UpdatedAt = Now.AddMinutes(-5)
+        };
+        Actions.Add(action);
+        return action;
+    }
+
+    private static AssistantRecategorizationItem CloneItem(AssistantRecategorizationItem item) => new()
+    {
+        Payload = item.Payload,
+        Status = item.Status,
+        FailureMessage = item.FailureMessage
+    };
+
     /// <summary>Cópia, como uma leitura nova do banco: mudar o objeto lido não muda o "banco".</summary>
     private static AssistantPendingAction? Clone(AssistantPendingAction? action)
         => action is null
@@ -224,6 +289,7 @@ internal sealed class AssistantRecategorizationScenario
                 MessageId = action.MessageId,
                 Type = action.Type,
                 Payload = action.Payload,
+                Items = action.Items.Select(CloneItem).ToList(),
                 Status = action.Status,
                 ExpiresAt = action.ExpiresAt,
                 ResolvedAt = action.ResolvedAt,

@@ -53,6 +53,25 @@ export interface AssistantDisplayBlockDto {
 
 export type AssistantPendingActionStatus = "Pending" | "Confirmed" | "Cancelled" | "Expired";
 
+/** Situação de uma transação dentro de um lote: aplicada, falhou, não selecionada ou ainda pendente. */
+export type AssistantPendingActionItemStatus = "Pending" | "Applied" | "Failed" | "NotSelected";
+
+/** Uma transação de uma recategorização em lote — AssistantPendingActionItemResponseDto. */
+export interface AssistantPendingActionItemDto {
+  /** Identifica o item na confirmação seletiva. */
+  transactionId: string;
+  source: "Account" | "Card";
+  description: string;
+  date: string;
+  amount: number;
+  currency: string;
+  installments: number;
+  fromCategoryName: string;
+  toCategoryName: string;
+  status: AssistantPendingActionItemStatus;
+  failureMessage: string | null;
+}
+
 /**
  * Alteração proposta pelo assistente — AssistantPendingActionResponseDto. Nada é gravado até o
  * usuário confirmar (POST /api/assistant/actions/{id}/confirm).
@@ -60,10 +79,11 @@ export type AssistantPendingActionStatus = "Pending" | "Confirmed" | "Cancelled"
 export interface AssistantPendingActionDto {
   id: string;
   messageId: string;
-  type: "Recategorize";
+  /** "Recategorize" (uma transação) ou "RecategorizeBatch" (lote, em items). */
+  type: "Recategorize" | "RecategorizeBatch";
   status: AssistantPendingActionStatus;
-  /** "Account" (transação de conta) ou "Card" (compra de cartão). */
-  source: "Account" | "Card";
+  /** "Account" (transação de conta) ou "Card" (compra de cartão); vazio no lote. */
+  source: "Account" | "Card" | "";
   description: string;
   date: string;
   /** Valor da transação ou valor total da compra. */
@@ -75,6 +95,13 @@ export interface AssistantPendingActionDto {
   toCategoryName: string;
   expiresAt: string;
   resolvedAt: string | null;
+  /** Transações do lote; vazia na proposta individual. */
+  items: AssistantPendingActionItemDto[];
+}
+
+/** Corpo opcional da confirmação — ConfirmAssistantActionRequestDto. Sem a lista, todas. */
+export interface ConfirmAssistantActionRequestDto {
+  transactionIds?: string[];
 }
 
 // --- Conversas e avaliações ---

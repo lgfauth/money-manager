@@ -11,7 +11,7 @@ namespace MoneyManager.Application.Services.Assistant;
 public sealed class AssistantProposalBudget
 {
     /// <summary>Teto usado quando a configuração não traz um valor válido (menor que 1).</summary>
-    public const int DefaultLimit = 25;
+    public const int DefaultLimit = 18;
 
     private int _used;
 

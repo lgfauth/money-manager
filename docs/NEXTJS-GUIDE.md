@@ -80,7 +80,7 @@ components/
   recurring/
   reports/
   lgpd/
-  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent, conversation list (open/rename/delete), 👍/👎 feedback and the confirmation card of a proposed category change (`assistant-action-card.tsx`)
+  assistant/        ← financial assistant (spec 009): launcher button + side panel (Sheet), messages, tool tables, source link, LGPD consent, conversation list (open/rename/delete), 👍/👎 feedback, the confirmation card of a proposed category change (`assistant-action-card.tsx`) and the batch card of spec 010 (`assistant-batch-action-card.tsx`: one row per transaction with a checkbox, "Selecionar todas", "Confirmar selecionadas (N)", per-row result and summary after confirming)
 config/
   constants.ts      ← app-wide constants (DEFAULT_PAGE_SIZE, DEFAULT_CURRENCY, COLOR_PRESETS)
   currencies.ts     ← supported currencies
@@ -202,8 +202,12 @@ Page / Component → Domain hook → apiClient → Operational API
    conversation fetches its history with `queryClient.fetchQuery` (`staleTime: 0`) and loads it into
    the store, so the chat keeps a single source for streamed and reopened messages. Mutations that
    change a message already in the store (confirming or cancelling a proposed change with
-   `useConfirmAssistantAction`/`useCancelAssistantAction`) update it with `updateMessage`; a
-   `404`/`409` answer is shown on the card itself instead of a toast.
+   `useConfirmAssistantAction`/`useCancelAssistantAction`, called with `{ actionId, transactionIds? }`;
+   a batch sends `transactionIds` only when some rows were unselected) update it with
+   `updateMessage`; a `404`/`409` answer is shown on the card itself instead of a toast.
+   `AssistantMessageItem` picks the card by `action.type` (`Recategorize` or `RecategorizeBatch`),
+   and actions coming from the stream or the history go through `normalizeAction` so `items` is
+   always an array.
 
 #### MoneyManager.Backoffice
 

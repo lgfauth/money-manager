@@ -13,7 +13,7 @@ public class AssistantOptions
     public int MaxIterations { get; set; } = 6;
 
     /// <summary>Tempo total máximo de uma pergunta, em segundos.</summary>
-    public int TimeoutSeconds { get; set; } = 30;
+    public int TimeoutSeconds { get; set; } = 60;
 
     /// <summary>Novas tentativas do SDK em 429/5xx, só no cliente do assistente.</summary>
     public int MaxRetries { get; set; } = 2;
@@ -22,7 +22,7 @@ public class AssistantOptions
     public int HistoryMessages { get; set; } = 10;
 
     /// <summary>Teto de tokens de saída por chamada ao modelo.</summary>
-    public int MaxOutputTokens { get; set; } = 5000;
+    public int MaxOutputTokens { get; set; } = 8000;
 
     /// <summary>
     /// Transações que uma resposta pode propor alterar, somando todas as ferramentas de escrita

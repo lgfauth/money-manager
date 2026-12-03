@@ -114,7 +114,7 @@ public static class AssistantToolErrorCodes
     public const string NotFound = "not_found";
     public const string ToolFailed = "tool_failed";
 
-    /// <summary>A alteração pedida não é permitida (categoria incompatível, fatura fechada etc.).</summary>
+    /// <summary>A alteração pedida não é permitida (categoria incompatível, transferência, limite atingido etc.).</summary>
     public const string NotAllowed = "not_allowed";
 }
 
