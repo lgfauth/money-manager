@@ -122,7 +122,7 @@ dotnet test MoneyManager.sln
 
 ### Avaliação do assistente (evals)
 
-`tests/MoneyManager.Assistant.Evals` roda os 32 casos de `cases.json` contra o assistente e grava
+`tests/MoneyManager.Assistant.Evals` roda os 34 casos de `cases.json` contra o assistente e grava
 um relatório. Não faz parte do `dotnet test`: a rodada real chama a API paga da Anthropic e não é
 determinística. Use antes de ativar uma nova versão de prompt ou um novo modelo.
 
@@ -157,7 +157,8 @@ dotnet run --project tests/MoneyManager.Assistant.Evals -- --resume <rodada>
   - acerto de ferramenta, de argumentos e de valor (tolerância de R$ 0,01);
   - média de iterações;
   - custo total e por caso;
-  - tabela de casos e detalhe das falhas.
+  - tabela de casos e detalhe das falhas;
+  - quantas transações cada caso propôs recategorizar, quando propôs.
 - **Código de saída:** 3 quando o acerto de ferramenta fica abaixo da meta (`--min-tool-accuracy`,
   padrão 0.9).
 - **Pelo GitHub:** o workflow `assistant-evals.yml` tem disparo manual e usa o segredo

@@ -9,6 +9,9 @@
 ### 📜 Resposta do assistente aparece a partir do começo
 Quando o assistente responde, o painel passa a mostrar o início da resposta, e não o fim dela. Assim você lê a explicação desde a primeira linha, inclusive os avisos que vêm antes das tabelas e dos cartões de confirmação, como "depois de confirmar, peça de novo para continuar", e desce até eles no seu ritmo. Se você rolar a conversa enquanto a resposta chega, o painel para de se mover sozinho. Ao reabrir uma conversa, ela também abre no começo da última resposta.
 
+### 🧾 Compra parcelada aparece uma vez só na lista de mudanças
+Quando o assistente propõe mudar a categoria de várias transações e encontra mais de uma parcela da mesma compra no cartão, a compra aparece uma vez só no cartão de confirmação. A nova categoria continua valendo para todas as parcelas. Antes, cada parcela aparecia numa linha, e ao confirmar só a primeira era marcada como alterada.
+
 ---
 
 # Versão 1.5.0-beta

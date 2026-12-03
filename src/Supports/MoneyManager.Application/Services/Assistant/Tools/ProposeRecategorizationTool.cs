@@ -49,7 +49,8 @@ public class ProposeRecategorizationTool : AssistantTool<ProposeRecategorization
         "nada: o usuário vê um cartão com o antes e o depois e precisa clicar em Confirmar, em até 10 " +
         "minutos. Use só quando o usuário pedir explicitamente para mudar a categoria. Obtenha o id da " +
         "transação com buscar_transacoes e o id da categoria com listar_categorias. Compra parcelada " +
-        "muda em todas as parcelas. Depois de propor, diga que a mudança aguarda a confirmação no " +
+        "muda em todas as parcelas e conta como uma transação só: use esta ferramenta, com o id de uma " +
+        "das parcelas, mesmo que a busca mostre várias parcelas da compra. Depois de propor, diga que a mudança aguarda a confirmação no " +
         "cartão; nunca diga que já foi feita. Há um limite de transações propostas por resposta: se a " +
         "ferramenta avisar que ele foi atingido, pare de propor e diga ao usuário quantas transações " +
         "ficaram sem proposta e que ele pode pedir de novo depois de confirmar. Nunca proponha mudanças " +

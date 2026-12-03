@@ -31,7 +31,8 @@ public sealed class ProposeRecategorizationsGroup
 /// (<see cref="AssistantRecategorization"/>); a inválida fica fora do lote, com o motivo devolvido ao
 /// modelo, sem derrubar as demais. O lote respeita o teto de transações da resposta
 /// (<see cref="ToolContext.ProposalBudget"/>): o que não couber fica de fora e o modelo é avisado.
-/// Nada é alterado aqui; a gravação acontece quando o usuário confirma.
+/// Parcelas da mesma compra de cartão contam como uma transação só, porque a troca vale para todas
+/// as parcelas: a primeira entra e as outras são descartadas. Nada é alterado aqui; a gravação acontece quando o usuário confirma.
 /// </summary>
 public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizationsToolArguments>
 {
@@ -57,7 +58,9 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
 
     public override string Description =>
         "Propõe trocar a categoria de duas ou mais transações de conta ou compras de cartão de uma vez, " +
-        "numa chamada só (para uma transação, use propor_recategorizacao). Prefira esta ferramenta a " +
+        "numa chamada só (para uma transação, use propor_recategorizacao). Parcelas da mesma compra " +
+        "parcelada contam como uma transação só, porque a categoria muda em todas: para uma única compra " +
+        "parcelada, use propor_recategorizacao com o id de uma das parcelas. Prefira esta ferramenta a " +
         "várias chamadas de propor_recategorizacao. Não busque todas as transações antes de propor: " +
         $"assim que uma busca trouxer transações a mudar, proponha as que ela trouxe (até {AssistantProposalBudget.DefaultLimit} por " +
         "resposta) e diga quantas ficaram para depois. " +
@@ -128,23 +131,32 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
         var categoryNames = new Dictionary<string, string>();
         var accepted = new List<AssistantRecategorizationItem>();
         var rejected = new List<(string? Description, string TransactionId, string Reason)>();
+        var purchases = new HashSet<string>(StringComparer.Ordinal);
+        var sameAsAnotherInstallment = 0;
         var notIncluded = 0;
 
         foreach (var request in requests)
         {
-            // Lote cheio: o resto nem é conferido, só contado para o aviso
-            if (accepted.Count == capacity)
-            {
-                notIncluded++;
-                continue;
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
 
             var target = await AssistantRecategorization.LoadTargetAsync(_unitOfWork, context.UserId, request.TransactionId);
             if (target is null)
             {
                 rejected.Add((null, request.TransactionId, AssistantRecategorization.TransactionNotFoundMessage));
+                continue;
+            }
+
+            // Outra parcela de uma compra já vista: a troca da primeira já vale para todas
+            if (!purchases.Add(PurchaseKey(target)))
+            {
+                sameAsAnotherInstallment++;
+                continue;
+            }
+
+            // Lote cheio: o resto não é conferido, só contado para o aviso
+            if (accepted.Count == capacity)
+            {
+                notIncluded++;
                 continue;
             }
 
@@ -203,7 +215,8 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
                 {
                     erro = "Nenhuma das transações pode ter a categoria alterada. Nada foi proposto.",
                     recusadas = ListRejected(rejected),
-                    recusadasNaoListadas = Math.Max(0, rejected.Count - MaxRejectedListed)
+                    recusadasNaoListadas = Math.Max(0, rejected.Count - MaxRejectedListed),
+                    parcelasDaMesmaCompra = sameAsAnotherInstallment > 0 ? sameAsAnotherInstallment : (int?)null
                 }),
                 Summary = $"erro: {AssistantToolErrorCodes.NotAllowed} ({rejected.Count} recusadas)"
             };
@@ -259,6 +272,10 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
             }),
             recusadas = rejected.Count > 0 ? ListRejected(rejected) : null,
             recusadasNaoListadas = rejected.Count > MaxRejectedListed ? rejected.Count - MaxRejectedListed : (int?)null,
+            parcelasDaMesmaCompra = sameAsAnotherInstallment > 0 ? sameAsAnotherInstallment : (int?)null,
+            parcelas = sameAsAnotherInstallment > 0
+                ? "Parcelas de uma compra que já está no lote foram descartadas: a nova categoria vale para todas as parcelas da compra."
+                : null,
             naoIncluidasPeloLimite = notIncluded > 0 ? notIncluded : (int?)null,
             aviso = notIncluded > 0
                 ? $"{notIncluded} transações ficaram fora deste lote pelo limite de {budget.Limit} por resposta. " +
@@ -272,10 +289,17 @@ public class ProposeRecategorizationsTool : AssistantTool<ProposeRecategorizatio
         {
             ModelContent = modelContent,
             Summary = $"proposta de recategorização em lote ({accepted.Count} itens, {rejected.Count} recusados" +
+                      (sameAsAnotherInstallment > 0 ? $", {sameAsAnotherInstallment} parcelas repetidas" : string.Empty) +
                       (notIncluded > 0 ? $", {notIncluded} fora do limite)" : ")"),
             PendingAction = action
         };
     }
+
+    /// <summary>Compra de cartão: a primeira parcela identifica a compra; conta: a própria transação.</summary>
+    private static string PurchaseKey(AssistantRecategorizationTarget target)
+        => target.CardTransaction is { } item
+            ? $"card:{(string.IsNullOrEmpty(item.ParentTransactionId) ? item.Id : item.ParentTransactionId)}"
+            : $"account:{target.TransactionId}";
 
     private static IEnumerable<object> ListRejected(List<(string? Description, string TransactionId, string Reason)> rejected)
         => rejected.Take(MaxRejectedListed).Select(item => new

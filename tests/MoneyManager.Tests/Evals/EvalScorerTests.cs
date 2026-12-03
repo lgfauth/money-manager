@@ -169,6 +169,44 @@ public class EvalScorerTests
         Assert.False(score.ToolCorrect);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(18, true)]
+    [InlineData(19, false)]
+    public void Score_WithMaxProposedTransactions_ShouldFailToolOnlyAboveTheLimit(int proposed, bool expectedToolCorrect)
+    {
+        // Arrange
+        var evalCase = IfoodCase();
+        evalCase.Expect.MaxProposedTransactions = 18;
+        var answer = new EvalAnswer("Ok", Amount(IfoodOctober),
+            [new EvalToolCall("buscar_transacoes", """{"dataInicio":"2026-10-01","dataFim":"2026-10-31","texto":"ifood"}""", true)],
+            proposed);
+
+        // Act
+        var score = EvalScorer.Score(evalCase, answer, Facts);
+
+        // Assert
+        Assert.Equal(expectedToolCorrect, score.ToolCorrect);
+        Assert.Equal(expectedToolCorrect, score.Passed);
+        if (!expectedToolCorrect)
+            Assert.Contains(score.Failures, failure => failure.Contains("acima do teto de 18", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Score_WithoutMaxProposedTransactions_ShouldIgnoreHowManyWereProposed()
+    {
+        // Arrange
+        var answer = new EvalAnswer("Ok", Amount(IfoodOctober),
+            [new EvalToolCall("buscar_transacoes", """{"dataInicio":"2026-10-01","dataFim":"2026-10-31","texto":"ifood"}""", true)],
+            ProposedTransactions: 40);
+
+        // Act
+        var score = EvalScorer.Score(IfoodCase(), answer, Facts);
+
+        // Assert
+        Assert.True(score.Passed);
+    }
+
     [Fact]
     public void Score_WithMaxMatch_ShouldRequireOnlyTheLargestAmount()
     {

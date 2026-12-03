@@ -178,6 +178,70 @@ public class ProposeRecategorizationsToolTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_WithSeveralInstallmentsOfTheSamePurchase_ShouldKeepOneItemPerPurchase()
+    {
+        // Arrange: três parcelas do notebook (como a busca devolve, uma linha por parcela) e um Uber
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var notebook = _scenario.AddCardPurchase(UserId, null, installments: 3, description: "Notebook Dell");
+        var uber = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null, description: "UBER *TRIP");
+
+        // Act
+        var result = await RunAsync([Group(work, notebook[2].Id, notebook[1].Id, uber.Id, notebook[0].Id)]);
+
+        // Assert: a primeira parcela pedida representa a compra; as outras saem sem recusa
+        Assert.False(result.IsError);
+        var action = Assert.Single(_scenario.Actions);
+        Assert.Equal([notebook[2].Id, uber.Id], action.Items.Select(item => item.Payload.TransactionId));
+        Assert.Equal(3, action.Items[0].Payload.Installments);
+        Assert.Equal(2, _budget.Used);
+
+        // Assert: o modelo sabe que as parcelas repetidas foram descartadas
+        var content = AssistantToolScenario.ParseContent(result);
+        Assert.Equal(2, content.GetProperty("parcelasDaMesmaCompra").GetInt32());
+        Assert.Contains("vale para todas as parcelas", content.GetProperty("parcelas").GetString());
+        Assert.False(content.TryGetProperty("recusadas", out _));
+        Assert.Contains("2 parcelas repetidas", result.Summary);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithRepeatedInstallmentsAboveTheLimit_ShouldNotCountThemAsLeftOut()
+    {
+        // Arrange: resta 1 vaga; a compra vem em duas parcelas e há outra transação depois
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var notebook = _scenario.AddCardPurchase(UserId, null, installments: 2, description: "Notebook Dell");
+        var uber = _scenario.AddTransaction(UserId, _scenario.AddAccount(UserId), null, description: "UBER *TRIP");
+        _budget.TryReserve(_budget.Limit - 1);
+
+        // Act
+        var result = await RunAsync([Group(work, notebook[0].Id, notebook[1].Id, uber.Id)]);
+
+        // Assert: a compra entra; a parcela repetida não conta como fora do limite, o Uber sim
+        Assert.Equal([notebook[0].Id], Assert.Single(_scenario.Actions).Items.Select(item => item.Payload.TransactionId));
+        var content = AssistantToolScenario.ParseContent(result);
+        Assert.Equal(1, content.GetProperty("parcelasDaMesmaCompra").GetInt32());
+        Assert.Equal(1, content.GetProperty("naoIncluidasPeloLimite").GetInt32());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithOnlyInstallmentsOfAPurchaseAlreadyInTheCategory_ShouldRefuseOnce()
+    {
+        // Arrange: duas parcelas de uma compra que já está em Trabalho
+        var work = _scenario.AddCategory(UserId, "Trabalho");
+        var notebook = _scenario.AddCardPurchase(UserId, work.Id, installments: 2, description: "Notebook Dell");
+
+        // Act
+        var result = await RunAsync([Group(work, notebook[0].Id, notebook[1].Id)]);
+
+        // Assert: uma recusa só (a da compra) e a parcela repetida apenas contada
+        Assert.True(result.IsError);
+        Assert.Equal(AssistantToolErrorCodes.NotAllowed, result.ErrorCode);
+        var content = AssistantToolScenario.ParseContent(result);
+        Assert.Single(content.GetProperty("recusadas").EnumerateArray());
+        Assert.Equal(1, content.GetProperty("parcelasDaMesmaCompra").GetInt32());
+        AssertNothingWritten();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_AboveTheLimit_ShouldProposeOnlyWhatFitsAndReportTheRest()
     {
         // Arrange: restam 2 vagas para 5 transações
@@ -298,6 +362,8 @@ public class ProposeRecategorizationsToolTests
         // Assert: uma transação na individual, duas ou mais no lote, e o aviso do limite nas duas
         Assert.Contains("use propor_recategorizacoes", single.Description);
         Assert.Contains("use propor_recategorizacao)", batch.Description);
+        Assert.Contains("Parcelas da mesma compra", batch.Description);
+        Assert.Contains("conta como uma transação só", single.Description);
         Assert.Contains("duas ou mais", batch.Description);
         Assert.Contains("Não busque todas as transações antes de propor", batch.Description);
         Assert.Contains($"até {AssistantProposalBudget.DefaultLimit} por resposta", batch.Description);

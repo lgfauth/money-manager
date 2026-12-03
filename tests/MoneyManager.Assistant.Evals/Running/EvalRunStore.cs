@@ -36,7 +36,8 @@ public sealed record EvalCaseResult(
     bool? ValueCorrect,
     bool Passed,
     IReadOnlyList<string> Failures,
-    DateTime FinishedAt);
+    DateTime FinishedAt,
+    int ProposedTransactions = 0);
 
 /// <summary>
 /// Pasta da rodada: <c>run.json</c>, <c>results.jsonl</c> (um caso por linha, gravado assim que o

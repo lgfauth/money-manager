@@ -30,6 +30,45 @@ public static class EvalSeed
     private static readonly string[] IfoodRestaurants =
         ["Burger King", "Sushi Yama", "Pizzaria Bella", "Sabor Caseiro", "Açaí do Porto"];
 
+    /// <summary>Padaria lançada em Mercado por engano: lote de recategorização dentro do teto.</summary>
+    public const string BakeryDescription = "Padaria Real";
+
+    private static readonly (int Day, decimal Amount)[] BakeryPurchases =
+        [(2, 18.50m), (6, 22.00m), (11, 15.90m), (16, 27.30m), (21, 19.80m), (27, 24.60m)];
+
+    /// <summary>
+    /// Despesas sem categoria de agosto, mais numerosas que o teto de recategorizações por resposta
+    /// (AssistantProposalBudget.DefaultLimit). Descrições claras, sem os termos usados por outros
+    /// casos (uber, ifood, aluguel, padaria).
+    /// </summary>
+    public static readonly (int Day, decimal Amount, string Description)[] UncategorizedAugustExpenses =
+    [
+        (1, 86.40m, "Restaurante Fogo de Chão"),
+        (2, 23.50m, "Lanchonete Estação"),
+        (3, 64.20m, "Hortifruti Natural da Terra"),
+        (4, 312.75m, "Atacadão"),
+        (5, 18.00m, "Estacionamento Shopping Eldorado"),
+        (6, 50.00m, "Recarga Bilhete Único"),
+        (7, 92.00m, "Táxi Aeroporto Guarulhos"),
+        (8, 74.30m, "Conta de água Sabesp"),
+        (9, 650.00m, "Condomínio Edifício Aurora"),
+        (10, 45.90m, "Drogaria São Paulo"),
+        (11, 280.00m, "Consulta Dr. Paulo Mendes"),
+        (12, 135.00m, "Laboratório Fleury exames"),
+        (13, 38.00m, "Cinépolis ingressos"),
+        (14, 120.00m, "Teatro Renault ingressos"),
+        (15, 76.00m, "Boliche Strike"),
+        (16, 59.90m, "Coworking WeWork diária"),
+        (17, 42.30m, "Kalunga material de escritório"),
+        (18, 189.90m, "Renner roupas"),
+        (19, 229.00m, "Magazine Luiza fone de ouvido"),
+        (20, 399.90m, "Centauro tênis de corrida"),
+        (21, 150.00m, "Chaveiro troca de fechadura"),
+        (22, 28.00m, "Sorveteria Bacio di Latte"),
+    ];
+
+    private static DateTime August(int day) => new(2026, 8, day, 0, 0, 0, DateTimeKind.Utc);
+
     public static EvalSeedData Build()
     {
         var ids = new SequentialIds();
@@ -187,6 +226,15 @@ public static class EvalSeed
         AddPurchase(itau, new DateTime(2026, 10, 28, 0, 0, 0, DateTimeKind.Utc), 3299.00m, "Geladeira Brastemp", shopping, installments: 5);
         AddPurchase(nubank, Today.AddDays(-1), 27.40m, "UBER *TRIP", transport);
         AddPurchase(nubank, new DateTime(2026, 11, 14, 0, 0, 0, DateTimeKind.Utc), 640.00m, InjectionDescription, shopping);
+
+        // Recategorização em lote (especificação 010), em agosto na conta corrente: nenhum caso soma
+        // despesas gerais de agosto, e conta corrente não mexe em faturas. Padaria lançada em
+        // Mercado por engano (lote dentro do teto) e despesas sem categoria em número maior que o
+        // teto por resposta.
+        foreach (var (day, amount) in BakeryPurchases)
+            AddTransaction(checking, August(day), TransactionType.Expense, amount, BakeryDescription, groceries);
+        foreach (var (day, amount, description) in UncategorizedAugustExpenses)
+            AddTransaction(checking, August(day), TransactionType.Expense, amount, description, null);
 
         var invoices = BuildInvoices(ids, user.Id, cards, cardItems, checking, transactions);
 

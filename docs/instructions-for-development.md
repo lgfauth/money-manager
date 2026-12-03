@@ -717,10 +717,12 @@ no `ToolContext`: só a proposta criada consome o teto, e, depois dele, a ferram
 `propor_recategorizacoes` (`ProposeRecategorizationsTool`, especificação 010) propõe várias de uma
 vez: recebe grupos (`novaCategoriaId` + `transacaoIds`, no máximo 50 transações), confere cada
 transação pelas mesmas regras, deixa as inválidas fora do lote com o motivo devolvido ao modelo,
-inclui só as que cabem no teto da resposta (o resto é informado ao modelo para o aviso) e grava
+mantém um item por compra de cartão (a busca lista uma linha por parcela; as outras parcelas da
+mesma compra são descartadas e só contadas para o modelo, porque a troca vale para todas), inclui
+só as que cabem no teto da resposta (o resto é informado ao modelo para o aviso) e grava
 uma única proposta `RecategorizeBatch`, exibida no Web como um cartão com a lista e seleção por
-linha. As descrições das duas ferramentas indicam uma para uma transação e a outra para duas ou
-mais. A confirmação e o cancelamento ficam
+linha. As descrições das duas ferramentas indicam uma para uma transação (uma compra parcelada conta
+como uma) e a outra para duas ou mais. A confirmação e o cancelamento ficam
 em `AssistantActionService`; o DTO da proposta (`AssistantPendingActionResponseDto`) traz os itens
 do lote em `Items`, vazio na proposta individual. O loop do agente fica em `AssistantService` e fala com o modelo pelo contrato `ILlmClient` (`StreamAsync`, com `LlmRequest`/`LlmResponse` e um retorno de chamada para cada trecho de texto, sem tipos do SDK; falha final do provedor vira `LlmException` com `ErrorCode`), implementado na Infrastructure por `AnthropicLlmClient`, que usa `CreateStreaming` e monta a resposta pelos eventos (texto, raciocínio com assinatura, argumentos de ferramenta em partes, motivo de parada e tokens): cache de prompt na última ferramenta, no prompt estável e automático no histórico; contexto do dia (data e fuso `America/Sao_Paulo`) enviado depois do ponto de cache; raciocínio adaptativo com esforço `low`. As somas usam `AssistantLedger`, com as mesmas regras de
 `ReportEntryBuilder` da página de Relatórios (competência, sem transferências entre contas
@@ -854,7 +856,7 @@ Executar: `dotnet test MoneyManager.sln`. O workflow `.github/workflows/dotnet-t
 roda build e testes (.NET 10) em todo push/PR para `main` e `develop`.
 
 **Avaliação do assistente.** `tests/MoneyManager.Assistant.Evals` é um projeto console, incluído
-na solução, mas não é projeto de teste. Ele roda os 32 casos de `cases.json` contra o
+na solução, mas não é projeto de teste. Ele roda os 34 casos de `cases.json` contra o
 `AssistantService` real e grava um relatório (ver `docs/PROJECT_SETUP.md`).
 
 - **Banco:** um próprio (`MoneyManagerEvals`), recriado a cada execução com uma seed
@@ -865,6 +867,9 @@ na solução, mas não é projeto de teste. Ele roda os 32 casos de `cases.json`
 - **Ferramentas e validators:** entram por varredura do assembly da Application, então uma
   ferramenta nova já participa da avaliação. Casos para ela precisam ser acrescentados ao
   `cases.json`.
+- **Escrita:** os casos de recategorização conferem que a ferramenta certa foi chamada (individual
+  ou em lote) e, com `maxProposedTransactions`, que as transações propostas na resposta não passam
+  do teto por resposta. A contagem vem das propostas gravadas na mensagem.
 - **Testes unitários:** a seed, o gabarito, a conferência e a retomada são testados em
   `tests/MoneyManager.Tests/Evals/`.
 

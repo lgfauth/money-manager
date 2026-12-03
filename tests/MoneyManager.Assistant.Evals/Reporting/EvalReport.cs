@@ -118,6 +118,14 @@ public static class EvalReport
         }
         builder.AppendLine();
 
+        var withProposals = ordered.Where(result => result.ProposedTransactions > 0).ToList();
+        if (withProposals.Count > 0)
+        {
+            builder.AppendLine("**Transações em propostas de recategorização:** " +
+                               string.Join(", ", withProposals.Select(result => $"{result.CaseId} ({result.ProposedTransactions})")) + ".");
+            builder.AppendLine();
+        }
+
         var pending = cases.Where(item => !results.Any(result => result.CaseId == item.Id)).ToList();
         if (pending.Count > 0)
         {

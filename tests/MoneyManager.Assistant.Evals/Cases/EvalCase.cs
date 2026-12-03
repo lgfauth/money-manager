@@ -35,6 +35,12 @@ public sealed class EvalToolExpectation
 
     /// <summary>Se preenchido, nenhuma ferramenta fora desta lista pode ser chamada.</summary>
     public List<string>? AllowedTools { get; set; }
+
+    /// <summary>
+    /// Se preenchido, as propostas de recategorização criadas na resposta (individuais e itens de
+    /// lote) não podem passar deste número.
+    /// </summary>
+    public int? MaxProposedTransactions { get; set; }
 }
 
 public sealed class EvalAlternative

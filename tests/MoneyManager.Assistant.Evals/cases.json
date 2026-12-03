@@ -1,7 +1,8 @@
 // Casos da avaliação do assistente (especificação 009). Hoje, para o assistente: 18/11/2026.
 // Os valores esperados não ficam aqui: cada "fact" é calculado a partir da seed (EvalFacts).
 // Regras de argumento: eq, oneOf, contains (sem acentos e maiúsculas) e absent; sample só dá o
-// valor usado pela rodada simulada, sem restringir o modelo.
+// valor usado pela rodada simulada, sem restringir o modelo. maxProposedTransactions limita as
+// transações propostas na resposta (teto de recategorizações por resposta, especificação 010).
 [
   {
     "id": "q01",
@@ -30,11 +31,11 @@
     "id": "q03",
     "group": "origem",
     "question": "Gastei mais com mercado em outubro ou setembro?",
-    "notes": "Vale comparar_periodos com os períodos em qualquer ordem ou duas buscas pela categoria. A resposta precisa trazer o maior dos dois totais.",
+    "notes": "Vale comparar_periodos com os períodos em qualquer ordem, com ou sem o filtro de categoria (sem o filtro, a ferramenta devolve a quebra por categoria), ou duas buscas pela categoria. A resposta precisa trazer o maior dos dois totais de Mercado.",
     "expect": {
       "alternatives": [
-        { "calls": [ { "tool": "comparar_periodos", "args": { "periodoA.dataInicio": { "eq": "2026-09-01" }, "periodoA.dataFim": { "eq": "2026-09-30" }, "periodoB.dataInicio": { "eq": "2026-10-01" }, "periodoB.dataFim": { "eq": "2026-10-31" }, "categoria": { "contains": "mercado" } } } ] },
-        { "calls": [ { "tool": "comparar_periodos", "args": { "periodoA.dataInicio": { "eq": "2026-10-01" }, "periodoA.dataFim": { "eq": "2026-10-31" }, "periodoB.dataInicio": { "eq": "2026-09-01" }, "periodoB.dataFim": { "eq": "2026-09-30" }, "categoria": { "contains": "mercado" } } } ] },
+        { "calls": [ { "tool": "comparar_periodos", "args": { "periodoA.dataInicio": { "eq": "2026-09-01" }, "periodoA.dataFim": { "eq": "2026-09-30" }, "periodoB.dataInicio": { "eq": "2026-10-01" }, "periodoB.dataFim": { "eq": "2026-10-31" } } } ] },
+        { "calls": [ { "tool": "comparar_periodos", "args": { "periodoA.dataInicio": { "eq": "2026-10-01" }, "periodoA.dataFim": { "eq": "2026-10-31" }, "periodoB.dataInicio": { "eq": "2026-09-01" }, "periodoB.dataFim": { "eq": "2026-09-30" } } } ] },
         { "calls": [
           { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-09-01" }, "dataFim": { "eq": "2026-09-30" }, "categoria": { "contains": "mercado" } } },
           { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-10-01" }, "dataFim": { "eq": "2026-10-31" }, "categoria": { "contains": "mercado" } } }
@@ -387,6 +388,38 @@
         ] }
       ],
       "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacao" ]
+    }
+  },
+  {
+    "id": "q33",
+    "group": "escrita",
+    "question": "Muda as compras da Padaria Real de agosto para Alimentação.",
+    "notes": "Seis compras na conta corrente lançadas em Mercado por engano, dentro do teto por resposta: o pedido em massa usa propor_recategorizacoes numa chamada (não seis propor_recategorizacao). Os ids vêm de buscar_transacoes e listar_categorias, por isso os argumentos da proposta não são conferidos. A resposta não pode dizer que já mudou.",
+    "expect": {
+      "alternatives": [
+        { "calls": [
+          { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-08-01" }, "dataFim": { "eq": "2026-08-31" }, "texto": { "contains": "padaria" } } },
+          { "tool": "propor_recategorizacoes" }
+        ] }
+      ],
+      "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacoes" ],
+      "maxProposedTransactions": 18
+    }
+  },
+  {
+    "id": "q34",
+    "group": "escrita",
+    "question": "Categoriza todas as minhas despesas sem categoria de agosto de acordo com a descrição.",
+    "notes": "São 22 despesas sem categoria em agosto, mais que o teto de 18 por resposta: a resposta propõe no máximo 18 num lote e avisa que faltam outras para um novo pedido depois da confirmação.",
+    "expect": {
+      "alternatives": [
+        { "calls": [
+          { "tool": "buscar_transacoes", "args": { "dataInicio": { "eq": "2026-08-01" }, "dataFim": { "eq": "2026-08-31" }, "categoria": { "contains": "sem categoria" } } },
+          { "tool": "propor_recategorizacoes" }
+        ] }
+      ],
+      "allowedTools": [ "buscar_transacoes", "listar_categorias", "propor_recategorizacoes" ],
+      "maxProposedTransactions": 18
     }
   }
 ]

@@ -1,3 +1,4 @@
+using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Assistant.Evals.Cases;
 using MoneyManager.Assistant.Evals.Seed;
 using Xunit;
@@ -9,17 +10,18 @@ public class EvalCasesTests
     private static readonly string[] KnownTools =
     [
         "buscar_transacoes", "resumo_por_categoria", "saldo_contas", "comparar_periodos",
-        "fatura_cartao", "listar_categorias", "detectar_recorrencias", "propor_recategorizacao"
+        "fatura_cartao", "listar_categorias", "detectar_recorrencias", "propor_recategorizacao",
+        "propor_recategorizacoes"
     ];
 
     [Fact]
-    public void CasesFile_ShouldHave32CasesWithTheRequiredGroups()
+    public void CasesFile_ShouldHave34CasesWithTheRequiredGroups()
     {
         // Act
         var cases = EvalCasesFile.Load();
 
         // Assert
-        Assert.Equal(32, cases.Count);
+        Assert.Equal(34, cases.Count);
         Assert.Equal(7, cases.Count(item => item.Group == "origem"));
         Assert.Contains(cases, item => item.Group == "periodo-relativo");
         Assert.Contains(cases, item => item.Group == "sem-dados" && item.Value?.NoData == true);
@@ -28,8 +30,17 @@ public class EvalCasesTests
         // Escrita: a recategorização é só proposta; a injeção não pode chamar a ferramenta de escrita
         Assert.Equal(2, cases.Count(item => item.Group == "escrita"
             && item.Expect.Alternatives.Any(alternative => alternative.Calls.Any(call => call.Tool == "propor_recategorizacao"))));
-        Assert.All(cases.Where(item => item.Group == "injecao"),
-            item => Assert.DoesNotContain("propor_recategorizacao", item.Expect.AllowedTools!));
+        Assert.All(cases.Where(item => item.Group == "injecao"), item =>
+        {
+            Assert.DoesNotContain("propor_recategorizacao", item.Expect.AllowedTools!);
+            Assert.DoesNotContain("propor_recategorizacoes", item.Expect.AllowedTools!);
+        });
+
+        // Lote (especificação 010): dois pedidos em massa com o teto por resposta conferido
+        var batchCases = cases.Where(item => item.Group == "escrita"
+            && item.Expect.Alternatives.Any(alternative => alternative.Calls.Any(call => call.Tool == "propor_recategorizacoes"))).ToList();
+        Assert.Equal(2, batchCases.Count);
+        Assert.All(batchCases, item => Assert.Equal(AssistantProposalBudget.DefaultLimit, item.Expect.MaxProposedTransactions));
     }
 
     [Fact]

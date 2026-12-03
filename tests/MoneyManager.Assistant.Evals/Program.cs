@@ -222,7 +222,8 @@ internal static class EvalProgram
         var answer = new EvalAnswer(
             message?.Status.ToString() ?? "Exception",
             message?.Content ?? exception ?? "Sem resposta gravada.",
-            message?.ToolCalls.Select(call => new EvalToolCall(call.Name, call.ArgumentsJson, call.IsSuccess)).ToList() ?? []);
+            message?.ToolCalls.Select(call => new EvalToolCall(call.Name, call.ArgumentsJson, call.IsSuccess)).ToList() ?? [],
+            message?.ActionProposals.Sum(proposal => proposal.Items.Count > 0 ? proposal.Items.Count : 1) ?? 0);
         var score = EvalScorer.Score(evalCase, answer, facts);
 
         return new EvalCaseResult(
@@ -245,7 +246,8 @@ internal static class EvalProgram
             score.ValueCorrect,
             score.Passed,
             score.Failures,
-            DateTime.UtcNow);
+            DateTime.UtcNow,
+            answer.ProposedTransactions);
     }
 
     /// <summary>

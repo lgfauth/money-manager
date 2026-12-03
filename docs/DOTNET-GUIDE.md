@@ -14,7 +14,7 @@ The .NET solution (`MoneyManager.sln`) is organized into four project groups und
 | `src/Supports/MoneyManager.Observability` | Class Library (.NET 10) | Structured process logging (`IProcessLogger`, `ProcessLogger`, `IProcessLogStore`) |
 | `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration |
 | `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services and Presentation controllers |
-| `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 32 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
+| `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 34 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
 
 ---
 
@@ -739,7 +739,8 @@ A tool that changes user data never writes the change itself. `propor_recategori
 5. Tests must assert the tool never writes to the target entity.
 6. For many changes at once, follow `propor_recategorizacoes` (`ProposeRecategorizationsTool`):
    one call creates one action with `Items`, invalid items stay out with their reason (they do not
-   fail the call), and only what fits in the proposal budget is reserved. Its confirmation
+   fail the call), installments of the same card purchase collapse into one item (the change
+   applies to every installment), and only what fits in the proposal budget is reserved. Its confirmation
    (`ConfirmAsync` with optional `transactionIds`) applies item by item, marks each item
    `Applied`/`Failed`/`NotSelected`, saves after every item (`UpdateItemsAsync`) and never rolls the
    batch back to `Pending`, because part of it may already be written.

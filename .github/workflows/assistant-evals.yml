@@ -1,6 +1,6 @@
 name: Avaliação do assistente
 
-# Roda os 32 casos de tests/MoneyManager.Assistant.Evals contra a API da Anthropic (custo real).
+# Roda os 34 casos de tests/MoneyManager.Assistant.Evals contra a API da Anthropic (custo real).
 # Disparo só manual, antes de ativar uma nova versão de prompt ou um novo modelo. O relatório sai
 # como artefato; para versioná-lo, baixe a pasta da rodada e faça o commit em
 # tests/MoneyManager.Assistant.Evals/reports/.

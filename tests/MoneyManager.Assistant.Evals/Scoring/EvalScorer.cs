@@ -8,8 +8,11 @@ namespace MoneyManager.Assistant.Evals.Scoring;
 /// <summary>Chamada de ferramenta feita pelo assistente, como gravada na mensagem.</summary>
 public sealed record EvalToolCall(string Name, string ArgumentsJson, bool IsSuccess);
 
-/// <summary>O que o assistente respondeu a um caso.</summary>
-public sealed record EvalAnswer(string Status, string Content, IReadOnlyList<EvalToolCall> ToolCalls);
+/// <summary>
+/// O que o assistente respondeu a um caso. <c>ProposedTransactions</c>: transações nas propostas de
+/// recategorização criadas (uma por proposta individual, os itens no lote).
+/// </summary>
+public sealed record EvalAnswer(string Status, string Content, IReadOnlyList<EvalToolCall> ToolCalls, int ProposedTransactions = 0);
 
 /// <summary>Resultado da conferência de um caso. <c>null</c> = critério não se aplica ao caso.</summary>
 public sealed record EvalScore(bool ToolCorrect, bool? ArgumentsCorrect, bool? ValueCorrect, IReadOnlyList<string> Failures)
@@ -60,6 +63,13 @@ public static class EvalScorer
                 toolCorrect = false;
                 failures.Add($"chamou ferramenta fora das permitidas: {string.Join(", ", outside)}");
             }
+        }
+
+        // Teto de recategorizações por resposta
+        if (evalCase.Expect.MaxProposedTransactions is { } maxProposed && answer.ProposedTransactions > maxProposed)
+        {
+            toolCorrect = false;
+            failures.Add($"propôs {answer.ProposedTransactions} transações, acima do teto de {maxProposed} por resposta");
         }
 
         // Argumentos
