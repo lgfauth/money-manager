@@ -54,11 +54,13 @@ public static class UserDataCollections
     /// </summary>
     public static IReadOnlyList<UserDataCollection> All { get; } =
     [
-        // Origens: geram dados novos (sync bancário, recorrências, importações de fatura)
+        // Origens: geram dados novos (sync bancário, recorrências, importações de fatura e de extrato)
         Create<BankConnection>("bank_connections", u => u.BankConnections),
         Create<RecurringTransaction>("recurring_transactions", u => u.RecurringTransactions),
         Create<CreditCardInvoiceImportFile>("credit_card_invoice_import_files", u => u.CreditCardInvoiceImportFiles),
         Create<CreditCardInvoiceImport>("credit_card_invoice_imports", u => u.CreditCardInvoiceImports),
+        Create<AccountStatementImportFile>("account_statement_import_files", u => u.AccountStatementImportFiles),
+        Create<AccountStatementImport>("account_statement_imports", u => u.AccountStatementImports),
 
         // Lançamentos e faturas
         Create<Transaction>("transactions", u => u.Transactions),

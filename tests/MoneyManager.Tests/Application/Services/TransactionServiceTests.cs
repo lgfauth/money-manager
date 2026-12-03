@@ -72,6 +72,35 @@ public class TransactionServiceTests
     }
 
     [Fact]
+    public async Task CreateAsync_FromStatementImport_ShouldPersistImportTrackingFields()
+    {
+        // Arrange
+        var userId = "user123";
+        var account = new Account { Id = "acc123", UserId = userId, Balance = 1000m };
+        _accountRepoMock.GetByIdAsync("acc123").Returns(account);
+        var request = new CreateTransactionRequestDto
+        {
+            AccountId = "acc123",
+            Type = TransactionType.Expense,
+            Amount = 50m,
+            Date = DateTime.UtcNow.Date,
+            Description = "PADARIA",
+            Status = TransactionStatus.Completed,
+            Source = "statement_import",
+            StatementImportId = "import-1",
+            ImportFingerprint = "fp-1"
+        };
+
+        // Act
+        await _transactionService.CreateAsync(userId, request);
+
+        // Assert
+        Assert.Equal(950m, account.Balance);
+        await _transactionRepoMock.Received(1).AddAsync(Arg.Is<Transaction>(t =>
+            t.Source == "statement_import" && t.StatementImportId == "import-1" && t.ImportFingerprint == "fp-1"));
+    }
+
+    [Fact]
     public async Task CreateAsync_WithExpense_ShouldDecreaseBalance()
     {
         // Arrange

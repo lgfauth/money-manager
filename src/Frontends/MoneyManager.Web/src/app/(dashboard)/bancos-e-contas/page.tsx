@@ -56,6 +56,11 @@ import {
   useRecentInvoiceImports,
 } from "@/hooks/use-invoice-imports";
 import { INVOICE_IMPORTS_HREF, newInvoiceImportHref } from "@/lib/invoice-import";
+import {
+  useRecentStatementImports,
+  useStatementImportAccounts,
+} from "@/hooks/use-statement-imports";
+import { STATEMENT_IMPORTS_HREF, newStatementImportHref } from "@/lib/statement-import";
 import { AccountType, type AccountResponseDto } from "@/types/account";
 import type { CreditCardResponseDto } from "@/types/credit-card";
 import type { BankConnectionDto } from "@/types/bank-connection";
@@ -82,6 +87,9 @@ export default function BancosEContasPage() {
   const { data: eligibleCards, isLoading: loadingEligibleCards } =
     useInvoiceImportEligibleCards();
   const { data: recentImports = [] } = useRecentInvoiceImports();
+  const { data: statementAccounts, isLoading: loadingStatementAccounts } =
+    useStatementImportAccounts();
+  const { data: recentStatementImports = [] } = useRecentStatementImports();
 
   const deleteAccount = useDeleteAccount();
   const deleteCard = useDeleteCreditCard();
@@ -141,6 +149,31 @@ export default function BancosEContasPage() {
     eligibleCount === 1 ? eligibleCards?.[0]?.id : undefined
   );
 
+  // Importação de extrato: a API lista as contas que aceitam extrato e diz quais são sincronizadas
+  const statementSelectable = (statementAccounts ?? []).filter((a) => !a.isSyncedByOpenFinance);
+  const canImportStatement = !loadingStatementAccounts && statementSelectable.length > 0;
+  // Sem contas que aceitem extrato (nenhuma conta ou só dinheiro), o botão nem aparece
+  const statementUnavailableReason =
+    loadingStatementAccounts || canImportStatement || !statementAccounts?.length
+      ? null
+      : "As entradas e saídas de contas sincronizadas já chegam pelo Open Finance, por isso a importação de extrato não está disponível para elas.";
+  // Com uma só conta disponível, a tela de envio já abre com ela escolhida
+  const statementImportHref = newStatementImportHref(
+    statementSelectable.length === 1 ? statementSelectable[0].id : undefined
+  );
+
+  function statementImportActionFor(accountId: string) {
+    const eligible = statementAccounts?.find((a) => a.id === accountId);
+    if (!eligible) return undefined;
+    return {
+      blockedReason: eligible.isSyncedByOpenFinance
+        ? (eligible.blockedReason ??
+          "Esta conta é sincronizada pelo Open Finance e não aceita importação de extrato.")
+        : null,
+      onImport: () => router.push(newStatementImportHref(accountId)),
+    };
+  }
+
   function handleSync(connectionId: string) {
     setSyncingId(connectionId);
     syncBank.mutate(connectionId, {
@@ -188,7 +221,43 @@ export default function BancosEContasPage() {
 
       {/* Seção Contas */}
       <section>
-        <h2 className="text-base font-semibold mb-3">Contas</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Contas</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {recentStatementImports.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => router.push(STATEMENT_IMPORTS_HREF)}
+              >
+                <History className="mr-1 h-4 w-4" />
+                Importações de extrato
+              </Button>
+            )}
+            {(statementAccounts?.length ?? 0) > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => router.push(statementImportHref)}
+                disabled={!canImportStatement}
+                aria-describedby={
+                  statementUnavailableReason ? "statement-import-unavailable" : undefined
+                }
+              >
+                <FileUp className="mr-1 h-4 w-4" />
+                Importar extrato
+              </Button>
+            )}
+          </div>
+        </div>
+        {statementUnavailableReason && (
+          <p
+            id="statement-import-unavailable"
+            className="-mt-1 mb-3 text-xs text-muted-foreground"
+          >
+            {statementUnavailableReason}
+          </p>
+        )}
         {loadingAccounts ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Skeleton className="h-28 rounded-xl" />
@@ -209,6 +278,7 @@ export default function BancosEContasPage() {
                 syncInfo={syncStatus[account.id]}
                 onEdit={() => setEditingAccount(account)}
                 onDelete={() => setDeletingAccount(account)}
+                statementImport={statementImportActionFor(account.id)}
                 onUnlink={
                   syncStatus[account.id]
                     ? () =>

@@ -7,10 +7,12 @@ import { useBreadcrumbStore } from "@/stores/breadcrumb-store";
 
 const routeLabels: Record<string, string> = {
   "": "Dashboard",
-  accounts: "Contas",
+  // /accounts só redireciona para Bancos e Contas (rotas filhas: importação de extrato)
+  accounts: "Bancos e Contas",
   "credit-cards": "Bancos e Contas",
   invoices: "Faturas",
   "invoice-imports": "Importações de fatura",
+  "statement-imports": "Importações de extrato",
   transactions: "Transações",
   categories: "Categorias",
   budgets: "Orçamentos",
@@ -27,6 +29,7 @@ const routeLabels: Record<string, string> = {
 // derivada do path (ex.: "credit-cards" leva à listagem de Bancos e Contas).
 const routeHrefOverrides: Record<string, string> = {
   "credit-cards": "/bancos-e-contas",
+  accounts: "/bancos-e-contas",
 };
 
 const ID_SEGMENT_PATTERN = /^(?:[0-9a-f]{24}|[0-9a-f]{32}|[0-9a-f-]{36})$/i;

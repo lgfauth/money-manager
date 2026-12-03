@@ -18,4 +18,8 @@ public class CreateTransactionRequestDto
     public string Source { get; set; } = "manual";
     public string? ExternalId { get; set; }
     public string? OpenBankingCategoryId { get; set; } // categoryId de origem do Pluggy (bank_sync)
+
+    // Só na confirmação da importação de extrato (Source = "statement_import"); recusados no cadastro manual
+    public string? StatementImportId { get; set; }
+    public string? ImportFingerprint { get; set; }
 }

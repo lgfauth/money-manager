@@ -85,7 +85,7 @@ URLs por cenário:
 | `operational` / `full` | http://localhost:5000 | http://localhost:3000 |
 | `all` | ambas acima | ambos acima |
 
-> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados e a importação de fatura.
+> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados, a importação de fatura e a importação de extrato em PDF, imagens ou planilha.
 
 ### Opção 2: Executar por processo
 
@@ -237,6 +237,15 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `GET /api/credit-card-invoice-imports/{id}` - Status, dados da fatura, titulares, alertas e itens extraídos
 - `POST /api/credit-card-invoice-imports/{id}/confirm` - Confirma titulares e itens (editados) e cadastra as transações na fatura do mês importado (`409` se já confirmada, cartão sincronizado ou cadastro do cartão divergente; `400` para itens inválidos)
 - `DELETE /api/credit-card-invoice-imports/{id}` - Descarta a importação (`AwaitingReview` ou `Failed`)
+
+### Importação de extrato de conta
+
+- `GET /api/account-statement-imports/accounts` - Contas corrente, poupança e de investimento do usuário, com a indicação de sincronizada pelo Open Finance e o motivo
+- `POST /api/account-statement-imports` - Upload multipart (`accountId` + `files`, um único tipo: 1 OFX até 5 MB, 1 PDF até 20 MB, 1–10 imagens JPEG/PNG/WebP até 10 MB cada e 40 MB no total, normalizadas para JPEG ≤ 5 MB, ou 1 planilha `.xlsx` até 5 MB, convertida em texto). O OFX é lido na hora e responde `201` com o job já em `AwaitingReview` (itens classificados, dados do extrato e saldo da conta na data do extrato); os demais formatos respondem `202` com o job `Queued` e o Worker os lê por IA em segundo plano. `400` para arquivo inválido, tipos misturados ou outro formato, `404` para conta inexistente ou de outro usuário, `409` para conta sincronizada ou com importação em andamento, `503` se o processamento de imagens estiver indisponível
+- `GET /api/account-statement-imports` - Importações recentes do usuário
+- `GET /api/account-statement-imports/{id}` - Dados do extrato, alertas e itens com a situação na comparação com a conta
+- `POST /api/account-statement-imports/{id}/confirm` - Confirma os itens escolhidos e editados (data, descrição, valor, `Income`/`Expense`, categoria) e cadastra as transações na conta (`Source = statement_import`), alterando o saldo; itens já cadastrados ou já importados são pulados. `409` se já confirmada, em confirmação ou conta sincronizada; `400` para itens ou categorias inválidos
+- `DELETE /api/account-statement-imports/{id}` - Descarta a importação (`AwaitingReview` ou `Failed`)
 
 ### Assistente financeiro (IA, em construção)
 

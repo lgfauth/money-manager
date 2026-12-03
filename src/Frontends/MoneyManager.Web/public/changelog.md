@@ -1,3 +1,23 @@
+# Versão 1.6.0-beta
+
+*Lançamento: 3 de dezembro de 2026*
+
+---
+
+## ✨ Novidades
+
+### 🏦 Importar o extrato da conta bancária
+Em **Bancos e Contas**, use **Importar extrato** em uma conta corrente, poupança ou de investimento e envie o extrato do banco em OFX, PDF, fotos ou prints da tela (até 10) ou planilha .xlsx. O OFX, exportado pelo site ou aplicativo do banco, é o formato mais preciso e fica pronto na hora; os demais são lidos por inteligência artificial em alguns minutos. No celular dá para fotografar o extrato direto pela câmera.
+
+Antes de qualquer cadastro, você revisa os lançamentos separados em **Novos**, **Possíveis duplicados** (desmarcados, com a transação parecida ao lado) e **Já cadastrados** (que não entram de novo). Dá para corrigir data, descrição, valor, receita ou despesa e categoria. A revisão também compara o saldo final do extrato com o saldo da conta, para você ver se ficou faltando ou sobrando algo, e avisa quando os saldos lidos do extrato não conferem com os lançamentos. Ao confirmar, as transações entram na conta e o saldo é atualizado.
+
+São importados lançamentos de até 93 dias atrás. Contas sincronizadas pelo Open Finance não recebem extrato, porque os lançamentos já chegam pelo banco, e se você vincular a conta depois, o que já foi importado não é duplicado.
+
+### 🔔 Aviso quando o extrato estiver pronto
+Enquanto o extrato em PDF, imagens ou planilha é lido, você pode continuar usando o MoneyManager: um ícone no topo da tela mostra as importações em andamento e as que aguardam revisão, e um aviso aparece quando a leitura termina ou falha, com o atalho para revisar.
+
+---
+
 # Versão 1.5.0-beta
 
 *Lançamento: 2 de dezembro de 2026*

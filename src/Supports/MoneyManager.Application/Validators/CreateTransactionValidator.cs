@@ -1,5 +1,6 @@
 using FluentValidation;
 using MoneyManager.Application.DTOs.Request;
+using MoneyManager.Application.Services;
 
 namespace MoneyManager.Application.Validators;
 
@@ -15,6 +16,16 @@ public class CreateTransactionValidator : AbstractValidator<CreateTransactionReq
 
         RuleFor(x => x.Type)
             .IsInEnum().WithMessage("Invalid transaction type");
+
+        // A origem statement_import e seus campos são exclusivos da confirmação de importação de extrato
+        RuleFor(x => x.Source)
+            .NotEqual(AccountStatementImportService.StatementImportSource)
+            .WithMessage("Origem de transação inválida");
+
+        RuleFor(x => x)
+            .Must(x => x.StatementImportId is null && x.ImportFingerprint is null)
+            .WithName("Source")
+            .WithMessage("Campos de importação de extrato não são aceitos neste cadastro");
 
         RuleFor(x => x.Date)
             .NotEmpty().WithMessage("Date is required")

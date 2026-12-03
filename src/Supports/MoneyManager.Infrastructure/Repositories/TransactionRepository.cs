@@ -146,4 +146,50 @@ public class TransactionRepository : Repository<Transaction>, ITransactionReposi
 
         return last?.Date;
     }
+
+    public async Task<IEnumerable<Transaction>> GetByAccountInPeriodAsync(
+        string userId, string accountId, DateTime fromDate, DateTime? toDate)
+    {
+        return await Collection.Find(BuildAccountInPeriodFilter(userId, accountId, fromDate, toDate)).ToListAsync();
+    }
+
+    /// <summary>
+    /// Filtro das transações que movimentam a conta no período (dias inclusivos): as que saem dela
+    /// (<c>AccountId</c>) e as transferências que entram nela (<c>ToAccountId</c>).
+    /// </summary>
+    public static FilterDefinition<Transaction> BuildAccountInPeriodFilter(
+        string userId, string accountId, DateTime fromDate, DateTime? toDate)
+    {
+        var f = Builders<Transaction>.Filter;
+        var filters = new List<FilterDefinition<Transaction>>
+        {
+            f.Eq(t => t.UserId, userId),
+            f.Eq(t => t.IsDeleted, false),
+            f.Or(
+                f.Eq(t => t.AccountId, accountId),
+                f.Eq(t => t.ToAccountId, accountId)),
+            f.Gte(t => t.Date, fromDate.Date)
+        };
+
+        if (toDate.HasValue)
+            filters.Add(f.Lt(t => t.Date, toDate.Value.Date.AddDays(1)));
+
+        return f.And(filters);
+    }
+
+    public async Task<IEnumerable<Transaction>> GetByImportFingerprintsAsync(
+        string userId, string accountId, IEnumerable<string> fingerprints)
+    {
+        var list = fingerprints.Where(fp => !string.IsNullOrEmpty(fp)).Distinct(StringComparer.Ordinal).ToList();
+        if (list.Count == 0)
+            return [];
+
+        var filter = Builders<Transaction>.Filter.And(
+            Builders<Transaction>.Filter.Eq(t => t.UserId, userId),
+            Builders<Transaction>.Filter.Eq(t => t.AccountId, accountId),
+            Builders<Transaction>.Filter.In(t => t.ImportFingerprint, list),
+            Builders<Transaction>.Filter.Eq(t => t.IsDeleted, false));
+
+        return await Collection.Find(filter).ToListAsync();
+    }
 }

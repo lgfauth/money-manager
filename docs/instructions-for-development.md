@@ -146,8 +146,9 @@ Regras estruturais:
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
   que apaga todas as coleções de `UserDataCollections`), a limpeza de dados órfãos do
   Backoffice (`OrphanUserDataCleanupService`) e a desvinculação de conexão bancária (`BankConnectionService`), além dos
-  arquivos temporários de importação de fatura (`CreditCardInvoiceImportFile`),
-  apagados ao fim do processamento e expirados por TTL de 24 horas.
+  arquivos temporários de importação de fatura (`CreditCardInvoiceImportFile`) e de
+  extrato (`AccountStatementImportFile`), apagados ao fim do processamento e expirados por
+  TTL de 24 horas.
 - **User Isolation** — consultas de dados do usuário devem filtrar por `UserId`.
   O `Repository<T>.GetByIdAsync` atual filtra apenas por ID; ao usá-lo, o service
   deve verificar se o registro pertence ao usuário antes de utilizá-lo.
@@ -166,7 +167,7 @@ API REST principal consumida pelo Frontend Web. Expõe todas as funcionalidades
 financeiras do usuário autenticado. Controllers atuais:
 
 `Auth`, `Users`, `Profile`, `Categories`, `Accounts`, `Transactions`, `Budgets`,
-`CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
+`CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `AccountStatementImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
 `FinancialHealth`, `BankConnections`, `Subscriptions`, `Receipts`, `Documents`,
 `Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`,
 `AssistantConversations`, `AssistantActions`.
@@ -339,6 +340,65 @@ Destaques:
   contadores (`Result`) e `SelectedHolders` (base da pré-seleção da próxima importação).
   A origem `invoice_import` e seus campos são recusados no cadastro manual
   (`CreateCreditCardTransactionValidator`).
+- **Importação de extrato de conta** (`AccountStatementImports` → `AccountStatementImportService`,
+  especificação 011: OFX, PDF, imagens e `.xlsx`, com telas Web em `/accounts/statement-imports`)
+  — rotas em
+  `/api/account-statement-imports`:
+  - `GET /accounts` lista as contas `Checking`, `Savings` e `Investment` do usuário, não
+    excluídas, com `IsSyncedByOpenFinance` e o motivo (`BlockedReason`). A regra fica em
+    `AccountStatementImportEligibilityService`: conta sincronizada é a ligada a uma
+    `BankConnection` não excluída e não `Disconnected` (inclui `Error`) por um
+    `SelectedBankAccount` com `MoneyManagerEntityType = "Account"`;
+  - `POST` (multipart `accountId` + `files`, até 42 MB), validado por
+    `CreateStatementImportValidator`, aceita um único tipo por envio: **um OFX** (até 5 MB), **um
+    PDF** (até 20 MB), **1 a 10 imagens** JPEG/PNG/WebP (até 10 MB cada e 40 MB no total) ou **uma
+    planilha `.xlsx`** (até 5 MB). O OFX é reconhecido pela extensão `.ofx` ou pelo conteúdo
+    (`OFXHEADER`/`<OFX>`), nunca pelo MIME; PDF e imagens precisam da assinatura do tipo; `.xlsx`
+    com senha (arquivo OLE) é recusado. Tipos misturados, limites excedidos e outros formatos
+    (`.xls`, `.xlsm`, `.csv`, `.qif`…) → `400` com orientação para exportar em OFX, PDF ou `.xlsx`;
+  - o service confere a conta: de outro usuário, inexistente ou excluída → `404`; `Cash` → `400`
+    (`StatementImportValidationException`); sincronizada ou com job `Queued`/`Processing` → `409`
+    (`StatementImportConflictException`);
+  - o OFX é lido na própria requisição por `IOfxStatementReader` (arquivo inválido ou sem
+    lançamentos → `400`, `InvalidStatementFileException`). Cada lançamento vira item com valor
+    positivo (negativo = despesa, positivo = receita) e `FITID`;
+  - a categoria sugerida (`StatementImportCategorySuggestion`, usada também pelo Worker) é a da
+    transação mais recente do usuário no último ano com a mesma descrição normalizada e o mesmo
+    tipo; sem ela, na leitura por IA, a categoria do usuário do tipo do item com o nome da dica
+    da IA. A categoria precisa existir e ser do tipo do item;
+  - `StatementImportReviewService` aplica regras, fingerprint, comparação com a conta e o alerta
+    de período já importado. O job é gravado direto em `AwaitingReview`, sem guardar arquivo, e a
+    resposta é `201` com o job completo e `AccountBalanceAtStatementDate`;
+  - PDF, imagens e planilha não são lidos na requisição: as imagens são normalizadas
+    (`IImageNormalizationService`, JPEG ≤ 5 MB) e a planilha é convertida em texto
+    (`ISpreadsheetTextExtractor` + `SpreadsheetText`; o `.xlsx` não é gravado). Os arquivos vão para
+    `account_statement_import_files` antes do job (se o job não puder ser gravado, são removidos), o
+    job nasce `Queued` e a resposta é `202` com o job. Imagem inválida ou planilha fora das regras
+    → `400`; processamento de imagem indisponível → `503`. O processamento é do
+    `StatementImportWorker` (seção 4.3);
+  - `GET` lista as 20 importações mais recentes. `GET /{id}` devolve uma importação do usuário
+    (senão `404`), com o saldo da conta na data do extrato quando está em revisão;
+  - `DELETE /{id}` descarta (`AwaitingReview`/`Failed` → `Discarded` com soft delete; outros
+    estados → `409`);
+  - `POST /{id}/confirm` (`ConfirmStatementImportValidator` + `ConfirmAsync`) recebe os itens a
+    cadastrar já editados (data, descrição, valor, `Income`/`Expense` e categoria). Só aceita job
+    `AwaitingReview`. Antes de gravar, revalida contra o cadastro **atual**, numa cópia do job:
+    conta inexistente → `404`; sincronizada → `409`; item de outra importação, categoria de outro
+    usuário, excluída ou de tipo diferente do item e item com alerta bloqueante não corrigido →
+    `400` (`StatementImportValidationException`, com a lista de problemas), sem criar nada. As
+    regras e a comparação com a conta são reaplicadas: item que nesse momento está **já
+    cadastrado** ou **já importado** nunca é criado e conta como pulado; possível duplicado
+    escolhido é criado;
+  - a troca `AwaitingReview` → `Confirming` é atômica (`TryStartConfirmingAsync`: status e versão
+    lida no filtro), então duplo clique ou outra aba recebem `409`. Cada item vira transação pelo
+    `TransactionService.CreateAsync` (que atualiza o saldo) com `Source = "statement_import"`,
+    `Status = Completed`, `StatementImportId`, `ImportFingerprint` (o da leitura, mesmo com o
+    item editado) e `ClientRequestId` `statement-import:{job}:{item}`;
+  - falha no meio devolve o job a `AwaitingReview` com os itens originais. A nova confirmação
+    pula pelo fingerprint o que já foi criado, então não duplica. No fim, `Confirmed` com
+    `Result` (criados, pulados e efeito líquido no saldo). A origem `statement_import`,
+    `StatementImportId` e `ImportFingerprint` são recusados no cadastro manual de transações
+    (`CreateTransactionValidator`).
 - **Open Finance / conexões bancárias** (`BankConnections`) — sincronização de
   transações via MCP bancário (Pluggy). **Invariante importante** (`BankConnectionService.
   SyncConnectionAsync`): o `ClosingDay`/`BillingDueDay` do cartão é corrigido a
@@ -364,6 +424,20 @@ Destaques:
   sync (desempate: data mais próxima, descrição normalizada igual, parcela mais
   antiga); transações já conciliadas, manuais, de comprovante ou do próprio sync nunca
   são adotadas; compras `PENDING` e compras sem correspondência seguem o fluxo normal.
+  **Conciliação com extratos importados** (conta vinculada ao Open Finance depois de uma
+  importação de extrato): no sync de cada conta, as candidatas são carregadas uma única vez
+  (`GetByAccountInPeriodAsync`, a partir de 1 dia antes do início da janela do sync): transações
+  da própria conta de origem **`statement_import`**, receita ou despesa, sem `ExternalId` e não
+  excluídas (`StatementImportReconciliation.IsCandidate`). Antes de criar um lançamento que não
+  existe por `ExternalId`, `UpsertTransactionAsync` procura uma candidata com o mesmo valor, a
+  mesma direção (valor negativo do banco = despesa) e data com até 1 dia de diferença
+  (`StatementImportReconciliation.FindMatch`; desempate: data mais próxima, descrição semelhante
+  pela regra de `StatementImportText.LookAlike`, transação mais antiga). Se encontrar, **adota**
+  a transação: grava `ExternalId` e `OpenBankingCategoryId` (a categoria só é preenchida se
+  estiver vazia), mantém descrição, valor, data e categoria e não cria outra nem altera o saldo.
+  Cada transação importada é adotada no máximo uma vez por sync; as de outras origens (manual,
+  comprovante, recorrência, o próprio sync) nunca são tocadas, e o reprocessamento continua
+  idempotente pelo `ExternalId`.
   **API key do Banco MCP**: fica salva no `User` (`BankMcpApiKey`, criptografada) mesmo
   depois de desconectar todos os bancos. Quando o Banco MCP a rejeita (401), o
   `GET /api/bank-connections/available` marca `BankMcpKeyExpiredAt` e responde
@@ -380,7 +454,8 @@ Destaques:
   do usuário, o ID da conexão e o tipo do erro. Em seguida, apaga fisicamente, por consulta filtrada por `userId`, os dados do usuário em todas as
   coleções da lista única `UserDataCollections` (`Application/Services/UserDataCollections.cs`),
   nesta ordem: origens (`bank_connections`, `recurring_transactions`,
-  `credit_card_invoice_import_files`, `credit_card_invoice_imports`), lançamentos e faturas
+  `credit_card_invoice_import_files`, `credit_card_invoice_imports`,
+  `account_statement_import_files`, `account_statement_imports`), lançamentos e faturas
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
@@ -423,7 +498,7 @@ Destaques:
 - **Fila de comandos de worker** (`WorkerCommandQueueService`) — enfileira
   `run-now`/`pause`/`resume` para os workers via MongoDB (`AdminJobsController`:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
-  `InvoiceImportWorker`, `AssistantRetentionWorker`). A tela de jobs lista os jobs do catálogo
+  `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`). A tela de jobs lista os jobs do catálogo
   `JobCatalog` do `AdminObservabilityController` (`ScheduledTransactionWorker`,
   `CreditCardInvoiceWorker` e `AssistantRetentionWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
@@ -517,6 +592,7 @@ sobre Application + Infrastructure. Cada worker tem um par
 | `SubscriptionExpirationWorker` | `SubscriptionExpiration` | Expira assinaturas vencidas |
 | `AssistantRetentionWorker` | `AssistantRetention` | Apaga, uma vez por dia (04:00 de Brasília), as conversas do assistente sem mensagem há mais que `AssistantRetentionSchedule:RetentionMonths` meses (padrão 12) |
 | `InvoiceImportWorker` | `InvoiceImport` | Processa a fila de importações de fatura de cartão por IA (`InvoiceImportProcessor` → `InvoiceImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
+| `StatementImportWorker` | `StatementImport` | Processa a fila de importações de extrato de conta em PDF, imagens ou planilha por IA (`StatementImportProcessor` → `StatementImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 
 Destaques:
 
@@ -601,6 +677,41 @@ Destaques:
 - O usuário é avisado pelo Web (indicador no header e toast), que acompanha o status
   do job; o Worker não envia notificação. Logs sem conteúdo do documento, nomes de
   titulares ou base64.
+
+**Importação de extrato de conta** (`StatementImportWorker`, opções na seção `StatementImport`,
+mesmos padrões da fatura; especificação 011):
+
+- Só PDF, imagens e planilha passam pelo Worker (o OFX é lido na API). Cada ciclo recupera jobs
+  presos em `Processing` há mais de `StuckAfterMinutes` (voltam para `Queued` contando tentativa,
+  ou `Failed` sem arquivos ou no limite de tentativas), expira jobs `Queued` há mais de
+  `QueuedExpirationHours` com "Os arquivos do extrato expiraram. Envie o extrato novamente." e
+  reserva atomicamente até `MaxJobsPerCycle` jobs (`StatementImportProcessor` →
+  `StatementImportProcessingService`).
+- Por job, antes da IA: a conta precisa ser do usuário, não excluída e de tipo aceito, e **não
+  sincronizada pelo Open Finance** (`AccountStatementImportEligibilityService`); arquivos ausentes
+  → falha de arquivos expirados. Nesses casos o job vai para `Failed` sem chamar a IA.
+- Leitura por `IStatementDocumentAnalysisService` com as categorias de receita e de despesa do
+  usuário (sem nenhuma de um tipo, a lista padrão desse tipo) e limite `JobTimeoutMinutes`.
+  Conferência de saldos: com saldo inicial e final, confere
+  `saldo inicial + créditos − débitos = saldo final` (tolerância R$ 0,01); divergência relê com o
+  modelo padrão até `DefaultModelReads` (3) leituras e depois uma com `FallbackModel`; vale a
+  primeira que conferir ou a de menor divergência, com alerta geral não bloqueante
+  `BalanceMismatch`. Sem os dois saldos, uma leitura só. Leitura sem lançamentos é relida; sem
+  nenhuma leitura com lançamentos → `Failed` ("Nenhum lançamento foi encontrado no extrato…").
+  Releitura não conta em `Attempts`; erro temporário ou tempo esgotado depois de uma leitura
+  válida seguem com a melhor leitura.
+- Itens: datas sem ano usam o ano do fim do período (recuando um ano se passarem dele, extrato que
+  vira o ano), ou do início, ou o de hoje (recuando se ficarem no futuro); valor sempre positivo;
+  descrição até 500 caracteres; confiança abaixo de 0,5 → `LowConfidence` (informativo);
+  planilha: item cujo valor ou data não está na linha citada → `NotFoundInSpreadsheet`
+  (bloqueante, mesma conferência da fatura) e células cortadas → alerta `CellTruncated`;
+  pendências da IA → alertas `UnreadableContent`. Depois, a sugestão de categoria e o
+  `StatementImportReviewService` (regras, fingerprint, comparação com a conta, seleção e período
+  já importado), como no OFX.
+- Sucesso → `AwaitingReview`; falha definitiva → `Failed` com a mensagem amigável; falha
+  temporária → `Queued` até `MaxAttempts`. Arquivos apagados ao fim (sucesso ou falha) e mantidos
+  em falha temporária; desligamento do host devolve o job à fila sem contar tentativa. Logs só com
+  contagens e presença de campos, sem conteúdo, descrições, valores, saldos ou dados bancários.
 
 ### 4.4 Frontend Web — `src/Frontends/MoneyManager.Web`
 
@@ -689,6 +800,35 @@ Services (um por feature, com a interface no mesmo arquivo), DTOs em
 `DTOs/Request` e `DTOs/Response` e Validators FluentValidation. Também abriga
 serviços sem dependência de infraestrutura, como
 `TokenBlacklistService`, e as interfaces `IPaymentGateway`/`IEncryptionService`.
+A revisão da importação de extrato (especificação 011; usada pelo `AccountStatementImportService`) fica em
+`StatementImportReviewService` (`IStatementImportReviewService`, registrado na API Operacional),
+`StatementImportMatcher` e `StatementImportText`:
+- regras de item: data obrigatória, nada depois de hoje e nada antes de hoje − 93 dias
+  (`MaxDaysInPast`), valor maior que zero e descrição preenchida; esses alertas e
+  `NotFoundInSpreadsheet` bloqueiam e desmarcam o item;
+- fingerprint por item: conta + `FITID` quando houver, senão conta + data + valor + direção +
+  descrição + ordinal; o item mantém o fingerprint da leitura mesmo editado;
+- comparação com as transações da conta, de qualquer status e origem, no intervalo das datas
+  dos itens ±1 dia, mais as que já têm o fingerprint de algum item. É uma correspondência
+  um-para-um em ordem de força:
+  - **já importada:** fingerprint gravado na conta;
+  - **já cadastrada:** mesmo valor, mesma direção, mesma data e descrição semelhante;
+  - **possível duplicada:** mesmo valor e direção, data a até 1 dia ou descrição diferente;
+- direção pelo efeito no saldo do `TransactionService`: a receita da conta e a transferência que
+  entra nela (`ToAccountId`) são crédito; o resto da conta é débito, inclusive o pagamento de
+  fatura e a transferência que sai;
+- itens já cadastrados ou já importados são somente leitura (`IsReadOnly`); possíveis duplicados
+  e bloqueados vêm desmarcados;
+- descrição semelhante: igual, contida como palavras inteiras ou com palavra significativa em
+  comum. Palavra significativa tem 3 ou mais letras, não é número e não está na lista de termos
+  genéricos de extrato (`GenericTerms`: PIX, TED, ENVIADO, PAGTO, LTDA…). O sufixo
+  " (Recorrente)" é ignorado. Sem palavra significativa dos dois lados, só a igualdade conta;
+- alerta geral informativo `PeriodAlreadyImported` quando há importação confirmada da conta
+  com período sobreposto;
+- saldo da conta na data do saldo final do extrato (ou no fim do período): saldo atual menos o
+  efeito das transações com data posterior; sem saldo final no extrato, não há comparação.
+
+As regras podem ser reaplicadas sobre o mesmo job, como na confirmação, sem acumular alertas.
 O assistente financeiro (especificação 009, em construção e desligado por padrão) fica em
 `Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
 do loop e tabela de preços por modelo em dólares por milhão de tokens) e
@@ -736,12 +876,37 @@ configurações do assistente, desligado, e a versão 1 do system prompt, sem so
 existir), `Repositories/`, `Security/`
 (`TokenService`), `Services/` (`AesEncryptionService`, `BankMcpClient`,
 `EfiBankPaymentGateway`, `AI/AnthropicReceiptAnalysisService`,
-`AI/AnthropicInvoiceDocumentAnalysisService`, `AI/AnthropicServiceCollectionExtensions` —
+`AI/AnthropicInvoiceDocumentAnalysisService`, `AI/AnthropicStatementDocumentAnalysisService`,
+`AI/AnthropicServiceCollectionExtensions` —
 `AddAnthropicClient(timeout)`, ponto único de registro do cliente do SDK da Anthropic
 (`IAnthropicClient`) e da configuração tratada `AnthropicSettings`: chave sem placeholder,
 modelo de `Anthropic:Model` com padrão `claude-haiku-5-5` e `IsConfigured`; e
 `AddAnthropicAssistantLlmClient(maxRetries, timeout)`, que registra o `ILlmClient` do assistente,
-`AI/AnthropicLlmClient`, sobre um cliente do SDK próprio com novas tentativas),
+`AI/AnthropicLlmClient`, sobre um cliente do SDK próprio com novas tentativas;
+`AI/AnthropicStatementDocumentAnalysisService` — `IStatementDocumentAnalysisService`, leitura por IA
+de extrato de conta em PDF, imagens ou texto de planilha (especificação 011:
+registrada no Worker sobre o cliente de `AddAnthropicClient` e chamada pelo `StatementImportProcessingService`). Segue o padrão da leitura de
+fatura: streaming, `max_tokens` 64000, mesmo tratamento de raciocínio por modelo
+(`ResolveReasoning`) e substituição do modelo por chamada. A requisição monta um bloco `document`
+(PDF), blocos `image` em ordem com rótulo `File N:` ou o texto da planilha, delimitados como dado,
+seguidos das categorias de receita (`<income_categories>`) e de despesa (`<expense_categories>`) do
+usuário e da data de hoje. O prompt exclui dos itens saldos, limite, valores bloqueados, lançamentos
+futuros e totais. Os saldos inicial e final, com sinal, vão para os dados do extrato. O JSON é
+compacto, com valor positivo e direção (`c`/`d`; sem direção, vale o sinal), datas com ano
+opcional e pendências em português. Erros são lançados como `StatementDocumentAnalysisException`:
+chave ausente, recusa, resposta truncada (a mensagem pede um período menor), JSON inválido e 4xx
+são definitivos; rede, 5xx, 429/529 e streaming interrompido são temporários;
+`Spreadsheets/XlsxTextExtractor`; `Statements/OfxStatementReader` — `IOfxStatementReader`, leitor
+nativo de extrato OFX de conta para a importação de extrato (especificação 011, usado no envio do OFX):
+aceita OFX 1.x em SGML, com elementos sem fechamento, e OFX 2.x em XML, decidindo pelo conteúdo e
+não pela extensão ou pelo MIME; respeita o `CHARSET`/`ENCODING` do cabeçalho e a declaração XML,
+lendo Windows-1252/ISO-8859-1 como Windows-1252 e, sem declaração, UTF-8 com recuo para
+Windows-1252; devolve banco (`FI/ORG`), agência, conta, tipo, período (`DTSTART`/`DTEND`), saldo
+(`LEDGERBAL`) e os lançamentos com data do calendário à meia-noite UTC (sem conversão de fuso),
+valor com o sinal do arquivo (vírgula ou ponto decimal), `FITID`, `TRNTYPE` e descrição de
+`NAME`/`MEMO` (até 500 caracteres). Recusa com `InvalidStatementFileException` (400) arquivo
+vazio, acima de 5 MB, sem `<OFX>`, com DTD ou entidade, XML malformado, extrato de cartão
+(`CREDITCARDMSGSRSV1`), sem `STMTRS`, com mais de uma conta ou com mais de 5.000 lançamentos),
 `WorkerControl/` (`WorkerCommandQueueService`), `Observability/` e `Configuration/`
 (`EnvironmentValidator` e `EnvironmentRequirements`: verificação das variáveis de ambiente na
 subida das APIs e do Worker, refletida no `/health`).
@@ -763,13 +928,15 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações) e o consentimento do assistente (`AssistantConsentAcceptedAt`, `AssistantConsentVersion`) |
 | `Account` | Conta financeira (corrente, poupança, dinheiro, investimento) — cartões de crédito são a entidade `CreditCard` |
 | `Category` | Categoria de receita ou despesa |
-| `Transaction` | Lançamento em conta (receita, despesa, transferência e tipos de investimento) com impacto no saldo |
+| `Transaction` | Lançamento em conta (receita, despesa, transferência e tipos de investimento) com impacto no saldo (campos opcionais `StatementImportId` e `ImportFingerprint` quando vem de importação de extrato, `Source = "statement_import"`) |
 | `Budget` | Orçamento mensal por categoria |
 | `CreditCard` | Cartão de crédito com limite e fechamento |
 | `CreditCardInvoice` | Fatura mensal (Pending, Open, Closed, Paid, Overdue) |
 | `CreditCardTransaction` | Compra no crédito com parcelamento (campos opcionais `InvoiceImportId` e `ImportFingerprint` quando vem de importação de fatura) |
 | `CreditCardInvoiceImport` | Job de importação de fatura fechada de cartão por IA (status, origem, dados da fatura, titulares, alertas e itens extraídos para revisão) — coleção `credit_card_invoice_imports` |
 | `CreditCardInvoiceImportFile` | Arquivo normalizado de uma importação (JPEG, PDF ou texto da planilha), apagado ao fim do processamento e com índice TTL de 24 h — coleção `credit_card_invoice_import_files` |
+| `AccountStatementImport` | Job de importação de extrato de conta corrente, poupança ou investimento (status, origem OFX/PDF/imagens/planilha, dados do extrato com período e saldos, alertas gerais e itens com situação na comparação com a conta — nova, possível duplicada, já cadastrada ou já importada — e a transação existente correspondente) — coleção `account_statement_imports`. Envio de OFX (lido na hora) ou de PDF, imagens e `.xlsx` (lidos pela IA no Worker), consulta, confirmação e descarte, com telas Web (envio, acompanhamento da leitura, revisão e lista em `/accounts/statement-imports`, indicador no header e avisos por toast) |
+| `AccountStatementImportFile` | Arquivo normalizado de uma importação de extrato lida pela IA (JPEG, PDF ou texto da planilha; OFX não é guardado), apagado ao fim do processamento e com índice TTL de 24 h — coleção `account_statement_import_files` |
 | `RecurringTransaction` | Transação recorrente (diária, semanal, quinzenal, mensal, trimestral, semestral, anual) |
 | `Subscription` | Assinatura do usuário (plano/pagamento) |
 | `BankConnection` | Conexão Open Finance com instituição bancária |
@@ -788,6 +955,8 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `BankConnectionStatus`, `SubscriptionStatus`, `PlanType`, `UserStatus`,
 `OnboardingStrategy`, `InvoiceImportStatus`, `InvoiceImportSourceType`,
 `InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`,
+`StatementImportStatus`, `StatementImportSourceType`, `StatementImportWarningCode`,
+`StatementImportMatchStatus`,
 `AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
 `AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantRecategorizationItemStatus`,
 `AssistantTransactionSource`.
@@ -925,7 +1094,7 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `AdminCors__AllowedOrigins__*`).
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
-- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Efi__*`
+- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
   tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
   `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa
@@ -946,6 +1115,7 @@ um segredo ou integração novo, inclua-o em `EnvironmentRequirements`.
 | **Anthropic (Claude)** | `AnthropicReceiptAnalysisService` | Análise de comprovantes por imagem → JSON estruturado (descrição, valor, data, categoria). Chamada pelo SDK oficial (`IAnthropicClient` de `AddAnthropicClient`), resposta única, raciocínio desligado e `max_tokens` 1024. Erros viram `InvalidOperationException`: chave ausente, rede ou tempo esgotado → "indisponível"; status de erro da API → "Falha na extração do comprovante. Status: …" (o `ReceiptsController` responde 502 nos dois casos). Registrado na API Operacional |
 | **Anthropic (Claude)** | `AnthropicLlmClient` / `ILlmClient` | Chamadas do assistente financeiro (`AssistantService`): Messages API em streaming (`CreateStreaming`), com ferramentas, `max_tokens` de `Assistant:MaxOutputTokens`, esforço `low`, cache de prompt e raciocínio devolvido sem alteração entre as voltas. Cliente do SDK próprio com `Assistant:MaxRetries` novas tentativas (429, 5xx, rede), que só acontecem antes de a resposta começar; um evento de erro no meio do streaming ou a conexão encerrada sem `message_stop` encerram a chamada, sem repetir texto. O loop cancela a chamada ao fim de `Assistant:TimeoutSeconds`. Falhas viram `LlmException` (`provider_rate_limited`, `provider_unavailable`, `provider_rejected`, `provider_invalid_response`). Registrado na API Operacional |
 | **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming do SDK oficial (`IAnthropicClient.Messages.CreateStreaming`, sem novas tentativas automáticas; o fim da mensagem é conferido pelo evento `message_stop`) → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, tempo esgotado, 408, 429, 5xx/529, erro temporário no meio do streaming, evento ilegível ou streaming encerrado antes do fim) ou definitiva (chave ausente, recusa, `max_tokens`, demais 4xx e erros no meio do streaming, JSON inválido); quem decide repetir é o Worker. Registrado no Worker |
+| **Anthropic (Claude)** | `AnthropicStatementDocumentAnalysisService` / `IStatementDocumentAnalysisService` | Leitura de extrato de conta (especificação 011), chamada pelo `StatementImportWorker`. Mesmo transporte, raciocínio por modelo e classificação de falhas da leitura de fatura. Recebe PDF, imagens ou planilha em texto, com as categorias de receita e de despesa do usuário. Devolve os dados do extrato (banco, agência, conta, período, saldos inicial e final com sinal e data do saldo final), os lançamentos (data com ano opcional, descrição, valor positivo, crédito/débito, origem, categoria, confiança) e as pendências. Falhas lançam `StatementDocumentAnalysisException` com `IsTransient`; a resposta truncada pede um período menor |
 | **Open Finance (Pluggy via MCP)** | `BankMcpClient` / `IBankMcpClient` | Sincronização de contas e transações bancárias |
 | **EfiBank** | `EfiBankPaymentGateway` / `IPaymentGateway` | Gateway de pagamento para assinaturas |
 | **AES** | `AesEncryptionService` / `IEncryptionService` | Criptografia de dados sensíveis (ex.: credenciais de conexão bancária) |

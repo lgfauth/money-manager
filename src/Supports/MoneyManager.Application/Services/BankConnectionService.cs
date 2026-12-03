@@ -731,6 +731,13 @@ public class BankConnectionService : IBankConnectionService
                     ? await LoadInvoiceImportReconciliationCandidatesAsync(connection.UserId, creditCard.Id)
                     : [];
 
+                // Mesmo tratamento para contas: transações da importação de extrato ainda não
+                // conciliadas (conta vinculada ao Open Finance depois da importação).
+                var statementImportCandidates = creditCard is null
+                    ? await LoadStatementImportReconciliationCandidatesAsync(
+                        connection.UserId, selected.MoneyManagerAccountId!, since)
+                    : [];
+
                 // Pagina até buscar todas as transações do período.
                 while (true)
                 {
@@ -759,7 +766,8 @@ public class BankConnectionService : IBankConnectionService
                         if (creditCard is not null)
                             await UpsertCreditCardTransactionAsync(connection.UserId, creditCard, tx, categoryMap, reconciliationCandidates, ct);
                         else
-                            await UpsertTransactionAsync(connection.UserId, selected.MoneyManagerAccountId!, tx, categoryMap, ct);
+                            await UpsertTransactionAsync(
+                                connection.UserId, selected.MoneyManagerAccountId!, tx, categoryMap, statementImportCandidates, ct);
 
                         imported++;
                     }
@@ -909,9 +917,20 @@ public class BankConnectionService : IBankConnectionService
 
     private async Task UpsertTransactionAsync(
         string userId, string accountId, BankMcpTransaction tx,
-        IDictionary<string, string> categoryMap, CancellationToken ct)
+        IDictionary<string, string> categoryMap, List<Transaction> statementImportCandidates, CancellationToken ct)
     {
         var existing = await _unitOfWork.Transactions.GetByExternalIdAsync(userId, tx.Id);
+
+        // Lançamento já cadastrado pela importação de extrato: adota a transação existente, sem criar
+        // outra nem mexer no saldo (a importação já aplicou o efeito na conta).
+        if (existing is null
+            && StatementImportReconciliation.FindMatch(statementImportCandidates, tx) is { } imported)
+        {
+            statementImportCandidates.Remove(imported);
+            await AdoptStatementImportTransactionAsync(userId, imported, tx, categoryMap);
+            return;
+        }
+
         if (existing is not null)
         {
             // Backfill: transações importadas antes da resolução de categorias podem estar sem
@@ -1081,6 +1100,42 @@ public class BankConnectionService : IBankConnectionService
 
         _logger.LogInformation(
             "Transação {TransactionId} da importação de fatura conciliada com a transação {ExternalId} do Open Finance",
+            imported.Id, tx.Id);
+    }
+
+    // Transações da importação de extrato na conta, ainda sem ExternalId, a partir de 1 dia antes do início da
+    // janela do sync (tolerância de data da conciliação). Carregadas uma vez por conta e por sync; manuais, de
+    // recorrência e do próprio sync nunca entram (ver StatementImportReconciliation.IsCandidate).
+    private async Task<List<Transaction>> LoadStatementImportReconciliationCandidatesAsync(
+        string userId, string accountId, DateTime since)
+    {
+        var fromDate = since.Date.AddDays(-StatementImportReconciliation.DateToleranceDays);
+        return (await _unitOfWork.Transactions.GetByAccountInPeriodAsync(userId, accountId, fromDate, null))
+            .Where(t => StatementImportReconciliation.IsCandidate(t, accountId))
+            .ToList();
+    }
+
+    // Vincula a transação importada ao lançamento do banco: grava ExternalId e a categoria do Open Finance;
+    // descrição, valor, data e categoria escolhidas na importação são mantidas (a categoria só é preenchida se
+    // a importação a deixou vazia). Atualiza só o documento: o saldo da conta não muda.
+    private async Task AdoptStatementImportTransactionAsync(
+        string userId, Transaction imported, BankMcpTransaction tx,
+        IDictionary<string, string> categoryMap)
+    {
+        imported.ExternalId = tx.Id;
+        if (!string.IsNullOrEmpty(tx.CategoryId))
+        {
+            imported.OpenBankingCategoryId = tx.CategoryId;
+            if (string.IsNullOrEmpty(imported.CategoryId))
+                imported.CategoryId = await ResolveCategoryIdAsync(userId, tx.CategoryId, categoryMap);
+        }
+
+        imported.UpdatedAt = DateTime.UtcNow;
+        await _unitOfWork.Transactions.UpdateAsync(imported);
+        await _unitOfWork.SaveChangesAsync();
+
+        _logger.LogInformation(
+            "Transação {TransactionId} da importação de extrato conciliada com a transação {ExternalId} do Open Finance",
             imported.Id, tx.Id);
     }
 

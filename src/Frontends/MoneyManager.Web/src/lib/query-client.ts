@@ -32,6 +32,9 @@ export const queryKeys = {
   invoiceImports: ["invoice-imports"] as const,
   invoiceImport: (id: string) => ["invoice-imports", id] as const,
   invoiceImportEligibleCards: ["invoice-imports", "eligible-cards"] as const,
+  statementImports: ["statement-imports"] as const,
+  statementImport: (id: string) => ["statement-imports", id] as const,
+  statementImportAccounts: ["statement-imports", "accounts"] as const,
   recurring: ["recurring"] as const,
   // Chaves sob "dashboard" são invalidadas por invalidateFinancialSummaries
   dashboardOverview: (month: string) => ["dashboard", "overview", month] as const,

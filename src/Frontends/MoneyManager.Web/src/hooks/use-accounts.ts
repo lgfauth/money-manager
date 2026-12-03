@@ -24,6 +24,8 @@ export function useCreateAccount() {
       apiClient.post<AccountResponseDto>("/api/accounts", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.accounts });
+      // Contas que aceitam extrato derivam do cadastro de contas
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       invalidateFinancialSummaries(qc);
       toast.success("Conta criada com sucesso");
     },
@@ -38,6 +40,8 @@ export function useUpdateAccount() {
       apiClient.put<void>(`/api/accounts/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.accounts });
+      // Contas que aceitam extrato derivam do cadastro de contas
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       invalidateFinancialSummaries(qc);
       toast.success("Conta atualizada");
     },
@@ -51,6 +55,8 @@ export function useDeleteAccount() {
     mutationFn: (id: string) => apiClient.delete<void>(`/api/accounts/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.accounts });
+      // Contas que aceitam extrato derivam do cadastro de contas
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       invalidateFinancialSummaries(qc);
       toast.success("Conta excluída");
     },

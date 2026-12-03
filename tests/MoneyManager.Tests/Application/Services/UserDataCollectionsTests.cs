@@ -44,14 +44,14 @@ public class UserDataCollectionsTests
     }
 
     [Fact]
-    public void All_ShouldContainTheTwentyUserOwnedEntitiesWithoutRepetition()
+    public void All_ShouldContainTheTwentyTwoUserOwnedEntitiesWithoutRepetition()
     {
         // Act
         var entityTypes = UserDataCollections.All.Select(c => c.EntityType).ToList();
         var collectionNames = UserDataCollections.All.Select(c => c.CollectionName).ToList();
 
         // Assert
-        Assert.Equal(20, UserDataCollections.All.Count);
+        Assert.Equal(22, UserDataCollections.All.Count);
         Assert.Equal(entityTypes.Count, entityTypes.Distinct().Count());
         Assert.Equal(collectionNames.Count, collectionNames.Distinct().Count());
         Assert.DoesNotContain(typeof(User), entityTypes);

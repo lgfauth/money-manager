@@ -19,6 +19,18 @@ public class MongoContextIndexTests
     }
 
     [Fact]
+    public void BuildStatementImportFilesTtlIndex_ShouldExpireFilesAfter24Hours()
+    {
+        // Act
+        var index = MongoContext.BuildStatementImportFilesTtlIndex();
+
+        // Assert
+        Assert.Equal(TimeSpan.FromHours(24), MongoContext.StatementImportFilesTtl);
+        Assert.Equal(TimeSpan.FromHours(24), index.Options.ExpireAfter);
+        Assert.Equal("createdAt_ttl", index.Options.Name);
+    }
+
+    [Fact]
     public void BuildAssistantProcessingIndex_ShouldBeUniquePerUserOnlyForQuestionsInProgress()
     {
         // Act

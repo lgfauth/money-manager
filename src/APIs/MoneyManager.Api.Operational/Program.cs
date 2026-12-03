@@ -64,10 +64,15 @@ builder.Services.AddScoped<IFinancialHealthService, FinancialHealthService>();
 builder.Services.AddScoped<ICreditCardImportEligibilityService, CreditCardImportEligibilityService>();
 builder.Services.AddScoped<IInvoiceImportReviewService, InvoiceImportReviewService>();
 builder.Services.AddScoped<ICreditCardInvoiceImportService, CreditCardInvoiceImportService>();
+builder.Services.AddScoped<IStatementImportReviewService, StatementImportReviewService>();
+builder.Services.AddScoped<IAccountStatementImportEligibilityService, AccountStatementImportEligibilityService>();
+builder.Services.AddScoped<IAccountStatementImportService, AccountStatementImportService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<ImageNormalizationOptions>(builder.Configuration.GetSection(ImageNormalizationOptions.SectionName));
 builder.Services.AddSingleton<IImageNormalizationService, SkiaImageNormalizationService>();
 builder.Services.AddSingleton<ISpreadsheetTextExtractor, MoneyManager.Infrastructure.Services.Spreadsheets.XlsxTextExtractor>();
+// Leitura de extrato OFX (importação de extrato de conta): sem IA, sem pacote externo
+builder.Services.AddSingleton<IOfxStatementReader, MoneyManager.Infrastructure.Services.Statements.OfxStatementReader>();
 
 // Leitura de comprovante pela IA (Anthropic): cliente do SDK registrado em um só ponto
 // (100 segundos, o tempo limite padrão do HttpClient)

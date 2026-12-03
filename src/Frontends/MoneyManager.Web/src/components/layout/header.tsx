@@ -40,6 +40,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { InvoiceImportIndicator } from "@/components/invoice-imports/invoice-import-indicator";
+import { StatementImportIndicator } from "@/components/statement-imports/statement-import-indicator";
 import { Breadcrumb } from "./breadcrumb";
 
 export function Header() {
@@ -80,6 +81,7 @@ export function Header() {
 
       <div className="flex items-center gap-1">
         <InvoiceImportIndicator />
+        <StatementImportIndicator />
         <Button
           variant="ghost"
           size="icon"

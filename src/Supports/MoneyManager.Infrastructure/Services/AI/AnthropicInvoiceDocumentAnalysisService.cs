@@ -193,9 +193,10 @@ public class AnthropicInvoiceDocumentAnalysisService : IInvoiceDocumentAnalysisS
 
     /// <summary>
     /// Lista de categorias do usuário para a IA escolher a de cada item. Os nomes vêm do usuário:
-    /// sem quebras de linha nem sinais de tag, com tamanho e quantidade limitados.
+    /// sem quebras de linha nem sinais de tag, com tamanho e quantidade limitados. <paramref name="tag"/> é o nome
+    /// da tag que delimita a lista (o extrato usa uma lista de receitas e outra de despesas).
     /// </summary>
-    internal static string BuildCategoriesBlock(IReadOnlyList<string>? categoryNames)
+    internal static string BuildCategoriesBlock(IReadOnlyList<string>? categoryNames, string tag = "categories")
     {
         var names = (categoryNames ?? [])
             .Select(n => new string((n ?? string.Empty).Where(c => !char.IsControl(c) && c is not '<' and not '>').ToArray()).Trim())
@@ -207,7 +208,7 @@ public class AnthropicInvoiceDocumentAnalysisService : IInvoiceDocumentAnalysisS
 
         return names.Count == 0
             ? string.Empty
-            : $"<categories>\n{string.Join("\n", names)}\n</categories>\n";
+            : $"<{tag}>\n{string.Join("\n", names)}\n</{tag}>\n";
     }
 
     /// <summary>
@@ -712,7 +713,7 @@ public class AnthropicInvoiceDocumentAnalysisService : IInvoiceDocumentAnalysisS
         return builder.ToString();
     }
 
-    private static string? GetString(JsonElement element, string name)
+    internal static string? GetString(JsonElement element, string name)
     {
         if (!element.TryGetProperty(name, out var prop))
             return null;
@@ -726,7 +727,7 @@ public class AnthropicInvoiceDocumentAnalysisService : IInvoiceDocumentAnalysisS
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
-    private static decimal? GetDecimal(JsonElement element, string name)
+    internal static decimal? GetDecimal(JsonElement element, string name)
     {
         if (!element.TryGetProperty(name, out var prop))
             return null;
@@ -751,7 +752,7 @@ public class AnthropicInvoiceDocumentAnalysisService : IInvoiceDocumentAnalysisS
         return null;
     }
 
-    private static int? GetInt(JsonElement element, string name)
+    internal static int? GetInt(JsonElement element, string name)
     {
         if (!element.TryGetProperty(name, out var prop))
             return null;

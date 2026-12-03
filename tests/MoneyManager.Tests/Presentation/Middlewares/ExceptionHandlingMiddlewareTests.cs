@@ -104,4 +104,24 @@ public class ExceptionHandlingMiddlewareTests
         Assert.Equal(AssistantCostCapReachedException.DefaultMessage, message);
         Assert.NotEqual(AssistantUnavailableException.DefaultMessage, message);
     }
+
+    [Fact]
+    public async Task InvokeAsync_WithStatementImportConflict_ShouldReturn409()
+    {
+        // Act
+        var (status, _) = await RunAsync(new StatementImportConflictException("Conta sincronizada."));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status409Conflict, status);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithStatementImportValidation_ShouldReturn400()
+    {
+        // Act
+        var (status, _) = await RunAsync(new StatementImportValidationException("Conta não aceita extrato."));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+    }
 }

@@ -133,7 +133,9 @@ public class TransactionService : ITransactionService
             ClientRequestId = request.ClientRequestId,
             Source = request.Source,
             ExternalId = request.ExternalId,
-            OpenBankingCategoryId = request.OpenBankingCategoryId
+            OpenBankingCategoryId = request.OpenBankingCategoryId,
+            StatementImportId = request.StatementImportId,
+            ImportFingerprint = request.ImportFingerprint
         };
 
         await _unitOfWork.Transactions.AddAsync(transaction);

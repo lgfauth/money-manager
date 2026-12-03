@@ -59,6 +59,11 @@ public static class ServiceCollectionExtensions
             .Bind(configuration.GetSection(InvoiceImportOptions.SectionName))
             .ValidateOnStart();
 
+        services
+            .AddOptions<StatementImportOptions>()
+            .Bind(configuration.GetSection(StatementImportOptions.SectionName))
+            .ValidateOnStart();
+
         services.AddSingleton<ITimeProvider>(sp => new SystemTimeProvider(TimeProvider.System));
         services.AddProcessLogger();
 
@@ -70,6 +75,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<SubscriptionExpirationProcessor>();
         services.AddScoped<BankSyncProcessor>();
         services.AddScoped<InvoiceImportProcessor>();
+        services.AddScoped<StatementImportProcessor>();
         services.AddScoped<AssistantRetentionProcessor>();
 
         services.AddHostedService<ScheduledTransactionWorker>();
@@ -78,6 +84,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<SubscriptionExpirationWorker>();
         services.AddHostedService<BankSyncWorker>();
         services.AddHostedService<InvoiceImportWorker>();
+        services.AddHostedService<StatementImportWorker>();
         services.AddHostedService<AssistantRetentionWorker>();
 
         return services;

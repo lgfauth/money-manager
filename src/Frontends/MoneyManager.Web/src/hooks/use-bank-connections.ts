@@ -111,6 +111,7 @@ export function useCompleteOnboarding(connectionId: string) {
       qc.invalidateQueries({ queryKey: queryKeys.bankConnectionsAvailable });
       // Cartão vinculado/desvinculado do Open Finance muda quem pode importar fatura
       qc.invalidateQueries({ queryKey: queryKeys.invoiceImportEligibleCards });
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       toast.success("Banco conectado! Importando transações...");
     },
     onError: (error) =>
@@ -130,6 +131,7 @@ export function useSyncBank() {
       qc.invalidateQueries({ queryKey: queryKeys.creditCards });
       // Cartão vinculado/desvinculado do Open Finance muda quem pode importar fatura
       qc.invalidateQueries({ queryKey: queryKeys.invoiceImportEligibleCards });
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       invalidateFinancialSummaries(qc);
       qc.invalidateQueries({ queryKey: ["transactions"] });
       qc.invalidateQueries({ queryKey: ["credit-card-transactions"] });
@@ -160,6 +162,7 @@ export function useDisconnectBank() {
       qc.invalidateQueries({ queryKey: queryKeys.creditCards });
       // Cartão vinculado/desvinculado do Open Finance muda quem pode importar fatura
       qc.invalidateQueries({ queryKey: queryKeys.invoiceImportEligibleCards });
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       toast.success("Banco desconectado");
     },
     onError: (error) =>
@@ -180,6 +183,7 @@ export function useUnlinkBankAccount() {
       qc.invalidateQueries({ queryKey: queryKeys.creditCards });
       // Cartão vinculado/desvinculado do Open Finance muda quem pode importar fatura
       qc.invalidateQueries({ queryKey: queryKeys.invoiceImportEligibleCards });
+      qc.invalidateQueries({ queryKey: queryKeys.statementImportAccounts });
       toast.success("Conta/cartão desvinculado com sucesso");
     },
     onError: (error) =>

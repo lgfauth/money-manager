@@ -17,6 +17,7 @@ public sealed class AdminJobsController : ControllerBase
         "CreditCardInvoiceWorker",
         "BankSyncWorker",
         "InvoiceImportWorker",
+        "StatementImportWorker",
         "AssistantRetentionWorker"
     ];
 

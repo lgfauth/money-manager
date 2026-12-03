@@ -37,9 +37,9 @@ public class SkiaImageNormalizationService : IImageNormalizationService
     public const string TooManyPixelsMessage =
         "Uma das imagens tem resolução alta demais para ser processada. Envie um print ou uma foto menor.";
     public const string TooLargeMessage =
-        "Não foi possível reduzir uma das imagens para até 5 MB. Envie um print com menos detalhes ou a fatura em PDF.";
+        "Não foi possível reduzir uma das imagens para até 5 MB. Envie um print com menos detalhes ou o documento em PDF.";
     public const string UnavailableMessage =
-        "O processamento de imagens está indisponível no momento. Tente novamente mais tarde ou envie a fatura em PDF.";
+        "O processamento de imagens está indisponível no momento. Tente novamente mais tarde ou envie o documento em PDF.";
 
     private const string JpegContentType = "image/jpeg";
 

@@ -22,6 +22,8 @@ public interface IUnitOfWork : IDisposable
     IBankConnectionRepository BankConnections { get; }
     ICreditCardInvoiceImportRepository CreditCardInvoiceImports { get; }
     ICreditCardInvoiceImportFileRepository CreditCardInvoiceImportFiles { get; }
+    IAccountStatementImportRepository AccountStatementImports { get; }
+    IAccountStatementImportFileRepository AccountStatementImportFiles { get; }
     IAssistantConversationRepository AssistantConversations { get; }
     IAssistantMessageRepository AssistantMessages { get; }
     IAssistantPromptRepository AssistantPrompts { get; }

@@ -225,6 +225,20 @@ export const invoiceImportItemSchema = z
     }
   });
 
+// Edição de um lançamento na revisão da importação de extrato; limites espelham
+// ConfirmStatementImportValidator (descrição até 500 caracteres, receita ou despesa).
+export const statementImportItemSchema = z.object({
+  date: z.string().min(1, "Informe a data do lançamento"),
+  description: z
+    .string()
+    .trim()
+    .min(1, "Informe a descrição")
+    .max(500, "A descrição pode ter no máximo 500 caracteres"),
+  amount: z.number().positive("O valor deve ser maior que zero"),
+  type: z.enum(["Income", "Expense"]),
+  categoryId: z.string().nullable(),
+});
+
 // Espelha AssistantConversationRenameValidator (1 a 60 caracteres, sem contar espaços nas pontas)
 export const assistantConversationTitleSchema = z.object({
   title: z
@@ -254,5 +268,6 @@ export type PayCreditCardInvoiceFormData = z.infer<typeof payCreditCardInvoiceSc
 export type UpdateCreditCardTransactionFormData = z.infer<typeof updateCreditCardTransactionSchema>;
 export type BankMcpApiKeyFormData = z.infer<typeof bankMcpApiKeySchema>;
 export type InvoiceImportItemFormData = z.infer<typeof invoiceImportItemSchema>;
+export type StatementImportItemFormData = z.infer<typeof statementImportItemSchema>;
 export type AssistantConversationTitleFormData = z.infer<typeof assistantConversationTitleSchema>;
 export type AssistantFeedbackFormData = z.infer<typeof assistantFeedbackSchema>;

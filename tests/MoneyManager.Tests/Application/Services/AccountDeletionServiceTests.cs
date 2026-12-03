@@ -16,6 +16,8 @@ public class AccountDeletionServiceTests
     private readonly IRepository<RecurringTransaction> _recurringRepo;
     private readonly ICreditCardInvoiceImportFileRepository _invoiceImportFileRepo;
     private readonly ICreditCardInvoiceImportRepository _invoiceImportRepo;
+    private readonly IAccountStatementImportFileRepository _statementImportFileRepo;
+    private readonly IAccountStatementImportRepository _statementImportRepo;
     private readonly ITransactionRepository _transactionRepo;
     private readonly ICreditCardTransactionRepository _creditCardTransactionRepo;
     private readonly ICreditCardInvoiceRepository _creditCardInvoiceRepo;
@@ -36,7 +38,7 @@ public class AccountDeletionServiceTests
     private readonly IEncryptionService _encryptionService;
     private readonly AccountDeletionService _service;
 
-    // Repositórios na ordem de exclusão esperada (definições 008 e 009), com o nome da coleção
+    // Repositórios na ordem de exclusão esperada (definições 008, 009 e 011), com o nome da coleção
     private readonly IReadOnlyList<(string CollectionName, object Repository)> _repositoriesInDeletionOrder;
 
     private const string UserId = "user-abc";
@@ -55,6 +57,8 @@ public class AccountDeletionServiceTests
         _recurringRepo = Substitute.For<IRepository<RecurringTransaction>>();
         _invoiceImportFileRepo = Substitute.For<ICreditCardInvoiceImportFileRepository>();
         _invoiceImportRepo = Substitute.For<ICreditCardInvoiceImportRepository>();
+        _statementImportFileRepo = Substitute.For<IAccountStatementImportFileRepository>();
+        _statementImportRepo = Substitute.For<IAccountStatementImportRepository>();
         _transactionRepo = Substitute.For<ITransactionRepository>();
         _creditCardTransactionRepo = Substitute.For<ICreditCardTransactionRepository>();
         _creditCardInvoiceRepo = Substitute.For<ICreditCardInvoiceRepository>();
@@ -77,6 +81,8 @@ public class AccountDeletionServiceTests
         _unitOfWork.RecurringTransactions.Returns(_recurringRepo);
         _unitOfWork.CreditCardInvoiceImportFiles.Returns(_invoiceImportFileRepo);
         _unitOfWork.CreditCardInvoiceImports.Returns(_invoiceImportRepo);
+        _unitOfWork.AccountStatementImportFiles.Returns(_statementImportFileRepo);
+        _unitOfWork.AccountStatementImports.Returns(_statementImportRepo);
         _unitOfWork.Transactions.Returns(_transactionRepo);
         _unitOfWork.CreditCardTransactions.Returns(_creditCardTransactionRepo);
         _unitOfWork.CreditCardInvoices.Returns(_creditCardInvoiceRepo);
@@ -100,6 +106,8 @@ public class AccountDeletionServiceTests
             ("recurring_transactions", _recurringRepo),
             ("credit_card_invoice_import_files", _invoiceImportFileRepo),
             ("credit_card_invoice_imports", _invoiceImportRepo),
+            ("account_statement_import_files", _statementImportFileRepo),
+            ("account_statement_imports", _statementImportRepo),
             ("transactions", _transactionRepo),
             ("credit_card_transactions", _creditCardTransactionRepo),
             ("credit_card_invoices", _creditCardInvoiceRepo),
@@ -141,7 +149,7 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task GetUserDataCountAsync_ShouldReturnSumOfCountsOfAllCollections()
     {
-        // Arrange — valor diferente por coleção (1, 2, ..., 20)
+        // Arrange — valor diferente por coleção (1, 2, ..., 22)
         long expected = 0;
         for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
         {
@@ -154,9 +162,9 @@ public class AccountDeletionServiceTests
         var total = await _service.GetUserDataCountAsync(UserId);
 
         // Assert
-        Assert.Equal(20, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(22, _repositoriesInDeletionOrder.Count);
         Assert.Equal(expected, total);
-        Assert.Equal(210, total);
+        Assert.Equal(253, total);
     }
 
     [Theory]
@@ -230,7 +238,7 @@ public class AccountDeletionServiceTests
 
         // Assert
         Assert.True(result);
-        Assert.Equal(20, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(22, _repositoriesInDeletionOrder.Count);
         foreach (var (collectionName, repository) in _repositoriesInDeletionOrder)
         {
             Assert.True(DeleteCalls(repository) == 1, $"A coleção {collectionName} deveria ser apagada uma vez.");

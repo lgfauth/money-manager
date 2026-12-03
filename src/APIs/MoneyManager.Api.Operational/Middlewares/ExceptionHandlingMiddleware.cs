@@ -47,6 +47,7 @@ public class ExceptionHandlingMiddleware
         UnauthorizedAccessException => StatusCodes.Status401Unauthorized,
         ConcurrencyException => StatusCodes.Status409Conflict,
         InvoiceImportConflictException => StatusCodes.Status409Conflict,
+        StatementImportConflictException => StatusCodes.Status409Conflict,
         ImageProcessingUnavailableException => StatusCodes.Status503ServiceUnavailable,
         PremiumRequiredException => StatusCodes.Status403Forbidden,
         AssistantUnavailableException => StatusCodes.Status503ServiceUnavailable,

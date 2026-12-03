@@ -31,14 +31,14 @@ public partial class XlsxTextExtractor : ISpreadsheetTextExtractor
     public const string ExportAsXlsxMessage =
         "Envie a planilha no formato .xlsx. Arquivos .xls, .xlsm, .csv ou planilhas protegidas por senha não são aceitos: abra o arquivo no Excel e salve como .xlsx, sem senha.";
     public const string InvalidFileMessage =
-        "O arquivo enviado não é uma planilha .xlsx válida. Exporte a fatura novamente em .xlsx.";
+        "O arquivo enviado não é uma planilha .xlsx válida. Exporte o arquivo novamente em .xlsx.";
     public const string MacroMessage =
         "Planilhas com macros (.xlsm) não são aceitas. Salve a planilha como .xlsx, sem macros.";
     public const string TooLargeContentMessage =
         "A planilha é grande demais para ser processada (conteúdo descompactado acima do limite).";
-    public const string TooManySheetsMessage = "A planilha tem mais de 10 abas visíveis. Envie só a aba da fatura.";
-    public const string TooManyRowsMessage = "A planilha tem mais de 5.000 linhas preenchidas. Envie só a fatura.";
-    public const string TooManyColumnsMessage = "A planilha tem dados além da coluna 50. Envie só a tabela da fatura.";
+    public const string TooManySheetsMessage = "A planilha tem mais de 10 abas visíveis. Envie só a aba com os lançamentos.";
+    public const string TooManyRowsMessage = "A planilha tem mais de 5.000 linhas preenchidas. Envie só a tabela com os lançamentos.";
+    public const string TooManyColumnsMessage = "A planilha tem dados além da coluna 50. Envie só a tabela com os lançamentos.";
     public const string NoSheetsMessage = "A planilha não tem nenhuma aba visível com dados.";
 
     private const string SheetMainContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";

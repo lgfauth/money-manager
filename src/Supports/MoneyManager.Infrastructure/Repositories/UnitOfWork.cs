@@ -26,6 +26,8 @@ public class UnitOfWork : IUnitOfWork
     private IBankConnectionRepository? _bankConnectionRepository;
     private ICreditCardInvoiceImportRepository? _creditCardInvoiceImportRepository;
     private ICreditCardInvoiceImportFileRepository? _creditCardInvoiceImportFileRepository;
+    private IAccountStatementImportRepository? _accountStatementImportRepository;
+    private IAccountStatementImportFileRepository? _accountStatementImportFileRepository;
     private IAssistantConversationRepository? _assistantConversationRepository;
     private IAssistantMessageRepository? _assistantMessageRepository;
     private IAssistantPromptRepository? _assistantPromptRepository;
@@ -55,6 +57,8 @@ public class UnitOfWork : IUnitOfWork
     public IBankConnectionRepository BankConnections => _bankConnectionRepository ??= new BankConnectionRepository(_context);
     public ICreditCardInvoiceImportRepository CreditCardInvoiceImports => _creditCardInvoiceImportRepository ??= new CreditCardInvoiceImportRepository(_context);
     public ICreditCardInvoiceImportFileRepository CreditCardInvoiceImportFiles => _creditCardInvoiceImportFileRepository ??= new CreditCardInvoiceImportFileRepository(_context);
+    public IAccountStatementImportRepository AccountStatementImports => _accountStatementImportRepository ??= new AccountStatementImportRepository(_context);
+    public IAccountStatementImportFileRepository AccountStatementImportFiles => _accountStatementImportFileRepository ??= new AccountStatementImportFileRepository(_context);
     public IAssistantConversationRepository AssistantConversations => _assistantConversationRepository ??= new AssistantConversationRepository(_context);
     public IAssistantMessageRepository AssistantMessages => _assistantMessageRepository ??= new AssistantMessageRepository(_context);
     public IAssistantPromptRepository AssistantPrompts => _assistantPromptRepository ??= new AssistantPromptRepository(_context);

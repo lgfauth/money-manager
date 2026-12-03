@@ -102,6 +102,33 @@ public class MongoContext
                 .Ascending(t => t.IsDeleted)
         ));
 
+        // Importação de extrato: transferências recebidas pela conta e prevenção de reimportação por fingerprint
+        await transactionsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.Transaction>(
+            Builders<MoneyManager.Domain.Entities.Transaction>.IndexKeys
+                .Ascending(t => t.UserId)
+                .Ascending(t => t.ToAccountId),
+            new CreateIndexOptions<MoneyManager.Domain.Entities.Transaction>
+            {
+                PartialFilterExpression = new BsonDocument
+                {
+                    { "toAccountId", new BsonDocument { { "$type", "string" } } }
+                }
+            }
+        ));
+        await transactionsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.Transaction>(
+            Builders<MoneyManager.Domain.Entities.Transaction>.IndexKeys
+                .Ascending(t => t.UserId)
+                .Ascending(t => t.AccountId)
+                .Ascending(t => t.ImportFingerprint),
+            new CreateIndexOptions<MoneyManager.Domain.Entities.Transaction>
+            {
+                PartialFilterExpression = new BsonDocument
+                {
+                    { "importFingerprint", new BsonDocument { { "$type", "string" } } }
+                }
+            }
+        ));
+
         // Replace legacy sparse indexes with partial indexes that ignore nulls safely.
         await DropIndexIfExistsAsync(transactionsCollection, "userId_1_clientRequestId_1");
         await transactionsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.Transaction>(
@@ -318,6 +345,44 @@ public class MongoContext
                 .Ascending(f => f.Order)
         ));
 
+        // Create account_statement_imports collection
+        if (!collectionNames.Contains(AccountStatementImportRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(AccountStatementImportRepository.CollectionName);
+        }
+        var statementImportsCollection = _database.GetCollection<MoneyManager.Domain.Entities.AccountStatementImport>(AccountStatementImportRepository.CollectionName);
+        await statementImportsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.AccountStatementImport>(
+            Builders<MoneyManager.Domain.Entities.AccountStatementImport>.IndexKeys
+                .Ascending(i => i.UserId)
+                .Descending(i => i.CreatedAt)
+        ));
+        await statementImportsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.AccountStatementImport>(
+            Builders<MoneyManager.Domain.Entities.AccountStatementImport>.IndexKeys
+                .Ascending(i => i.UserId)
+                .Ascending(i => i.AccountId)
+                .Ascending(i => i.Status)
+        ));
+        // Reserva do próximo job pelo Worker e varredura de jobs presos/antigos
+        await statementImportsCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.AccountStatementImport>(
+            Builders<MoneyManager.Domain.Entities.AccountStatementImport>.IndexKeys
+                .Ascending(i => i.Status)
+                .Ascending(i => i.CreatedAt)
+        ));
+
+        // Create account_statement_import_files collection
+        if (!collectionNames.Contains(AccountStatementImportFileRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(AccountStatementImportFileRepository.CollectionName);
+        }
+        var statementImportFilesCollection = _database.GetCollection<MoneyManager.Domain.Entities.AccountStatementImportFile>(AccountStatementImportFileRepository.CollectionName);
+        await statementImportFilesCollection.Indexes.CreateOneAsync(BuildStatementImportFilesTtlIndex());
+        await statementImportFilesCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.AccountStatementImportFile>(
+            Builders<MoneyManager.Domain.Entities.AccountStatementImportFile>.IndexKeys
+                .Ascending(f => f.UserId)
+                .Ascending(f => f.ImportId)
+                .Ascending(f => f.Order)
+        ));
+
         // Create subscriptions collection
         if (!collectionNames.Contains("subscriptions"))
         {
@@ -509,6 +574,20 @@ public class MongoContext
         new(
             Builders<MoneyManager.Domain.Entities.CreditCardInvoiceImportFile>.IndexKeys.Ascending(f => f.CreatedAt),
             new CreateIndexOptions { Name = "createdAt_ttl", ExpireAfter = InvoiceImportFilesTtl });
+
+    /// <summary>
+    /// Prazo máximo de permanência dos arquivos de importação de extrato no banco.
+    /// </summary>
+    public static readonly TimeSpan StatementImportFilesTtl = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Índice TTL dos arquivos de importação de extrato: o MongoDB apaga sozinho qualquer arquivo
+    /// esquecido após <see cref="StatementImportFilesTtl"/>, sem depender do Worker.
+    /// </summary>
+    public static CreateIndexModel<MoneyManager.Domain.Entities.AccountStatementImportFile> BuildStatementImportFilesTtlIndex() =>
+        new(
+            Builders<MoneyManager.Domain.Entities.AccountStatementImportFile>.IndexKeys.Ascending(f => f.CreatedAt),
+            new CreateIndexOptions { Name = "createdAt_ttl", ExpireAfter = StatementImportFilesTtl });
 
     private static async Task DropIndexIfExistsAsync<T>(IMongoCollection<T> collection, string indexName)
     {

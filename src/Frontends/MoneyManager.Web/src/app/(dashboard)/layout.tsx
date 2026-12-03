@@ -10,6 +10,7 @@ import { MobileNav } from "@/components/layout/mobile-nav";
 import { TermsConsentModal } from "@/components/lgpd/terms-consent-modal";
 import { WhatsNewModal } from "@/components/layout/whats-new-modal";
 import { InvoiceImportWatcher } from "@/components/invoice-imports/invoice-import-watcher";
+import { StatementImportWatcher } from "@/components/statement-imports/statement-import-watcher";
 import { ReceiptFab } from "@/components/receipts/ReceiptFab";
 import { ReceiptConfirmationModal } from "@/components/receipts/ReceiptConfirmationModal";
 import { AssistantLauncher } from "@/components/assistant/assistant-launcher";
@@ -100,6 +101,7 @@ export default function DashboardLayout({
       />
       <WhatsNewModal />
       <InvoiceImportWatcher />
+      <StatementImportWatcher />
       <AssistantLauncher />
     </div>
   );

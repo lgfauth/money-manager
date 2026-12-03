@@ -24,6 +24,8 @@ public class BankConnectionServiceTests
     private readonly ICreditCardInvoiceService _creditCardInvoiceServiceMock;
     private readonly ICreditCardTransactionService _creditCardTransactionServiceMock;
     private readonly ICreditCardTransactionRepository _cardTxRepo;
+    private readonly ITransactionService _transactionServiceMock;
+    private readonly ITransactionRepository _txRepo;
     private readonly BankConnectionService _service;
 
     private const string UserId = "user1";
@@ -41,11 +43,14 @@ public class BankConnectionServiceTests
         _creditCardInvoiceServiceMock = Substitute.For<ICreditCardInvoiceService>();
         _creditCardTransactionServiceMock = Substitute.For<ICreditCardTransactionService>();
         _cardTxRepo = Substitute.For<ICreditCardTransactionRepository>();
+        _transactionServiceMock = Substitute.For<ITransactionService>();
+        _txRepo = Substitute.For<ITransactionRepository>();
 
         _unitOfWorkMock.Users.Returns(_userRepo);
         _unitOfWorkMock.BankConnections.Returns(_bankConnectionRepo);
         _unitOfWorkMock.CreditCards.Returns(_cardRepo);
         _unitOfWorkMock.CreditCardTransactions.Returns(_cardTxRepo);
+        _unitOfWorkMock.Transactions.Returns(_txRepo);
         _encryptionServiceMock.Encrypt(Arg.Any<string>()).Returns(x => "enc:" + x.Arg<string>());
         _encryptionServiceMock.Decrypt(Arg.Any<string>()).Returns(x => x.Arg<string>()["enc:".Length..]);
 
@@ -56,7 +61,7 @@ public class BankConnectionServiceTests
             Substitute.For<IAccountService>(),
             _creditCardServiceMock,
             _creditCardInvoiceServiceMock,
-            Substitute.For<ITransactionService>(),
+            _transactionServiceMock,
             _creditCardTransactionServiceMock,
             Substitute.For<IRecurringTransactionService>(),
             Substitute.For<IOpenBankingCategoryMigrationService>(),
@@ -817,5 +822,223 @@ public class BankConnectionServiceTests
         Assert.Equal("inv-importada", adopted.InvoiceId);
         await _unitOfWorkMock.CreditCardInvoices.DidNotReceive().GetByIdAsync("inv-importada");
         await _creditCardTransactionServiceMock.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<CreateCreditCardTransactionRequestDto>());
+    }
+
+    // --- Conciliação do sync de contas com transações da importação de extrato ---
+
+    private const string AccountConnectionId = "conn-account";
+    private const string MmAccountId = "mm-acc-1";
+    private static readonly DateTime AccountLastSyncAt = new(2026, 11, 20, 6, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime StatementDate = new(2026, 11, 15, 0, 0, 0, DateTimeKind.Utc);
+
+    // Conta bancária já sincronizada, com o Banco MCP devolvendo as transações informadas e a conta com
+    // as transações informadas no período.
+    private void ArrangeAccountSync(IEnumerable<Transaction> accountTransactions, params BankMcpTransaction[] transactions)
+    {
+        var connection = new BankConnection
+        {
+            Id = AccountConnectionId,
+            UserId = UserId,
+            ExternalConnectionId = "item-1",
+            Status = BankConnectionStatus.Connected,
+            SelectedAccounts =
+            [
+                new SelectedBankAccount
+                {
+                    ExternalAccountId = "acc-ext-1",
+                    Type = "BANK",
+                    MoneyManagerAccountId = MmAccountId,
+                    MoneyManagerEntityType = "Account",
+                    LastSyncAt = AccountLastSyncAt
+                }
+            ]
+        };
+
+        _bankConnectionRepo.GetByUserIdAndIdAsync(UserId, AccountConnectionId).Returns(connection);
+        _userRepo.GetByIdAsync(UserId).Returns(new User { Id = UserId, BankMcpApiKey = "enc:key" });
+        _unitOfWorkMock.Categories.Returns(Substitute.For<IRepository<Category>>());
+        _unitOfWorkMock.Accounts.Returns(Substitute.For<IRepository<Account>>());
+        _txRepo.GetByAccountInPeriodAsync(UserId, MmAccountId, Arg.Any<DateTime>(), Arg.Any<DateTime?>())
+            .Returns(accountTransactions);
+        _bankMcpClient.ListAccountsAsync("key", connection.ExternalConnectionId, Arg.Any<CancellationToken>())
+            .Returns([]);
+        _bankMcpClient.ListTransactionsAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<DateTime>(), Arg.Any<DateTime>(),
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new BankMcpTransactionPage(transactions.Length, 1, 1, transactions));
+    }
+
+    private static Transaction StatementTx(
+        string id, decimal amount = 50m, DateTime? date = null, string source = "statement_import",
+        string? externalId = null, TransactionType type = TransactionType.Expense, string description = "PADARIA SAO JOAO")
+        => new()
+        {
+            Id = id,
+            UserId = UserId,
+            AccountId = MmAccountId,
+            Description = description,
+            CategoryId = "cat-escolhida",
+            Date = date ?? StatementDate,
+            Amount = amount,
+            Type = type,
+            Status = TransactionStatus.Completed,
+            Source = source,
+            ExternalId = externalId,
+            StatementImportId = source == "statement_import" ? "imp-1" : null
+        };
+
+    private static BankMcpTransaction PostedAccountTx(string id, DateTime date, decimal amount = -50m, string description = "PADARIA SAO JOAO LTDA")
+        => new(id, "acc-ext-1", date, description, amount, amount < 0 ? "DEBIT" : "CREDIT", "POSTED", "Food", "11000000", null);
+
+    [Fact]
+    public async Task SyncNowAsync_WhenAccountTransactionMatchesStatementImport_ShouldAdoptItInsteadOfCreating()
+    {
+        // Arrange
+        var imported = StatementTx("t-imp", date: StatementDate.AddDays(1));
+        ArrangeAccountSync([imported], PostedAccountTx("tx-banco", StatementDate));
+
+        // Act
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("tx-banco", imported.ExternalId);
+        Assert.Equal("11000000", imported.OpenBankingCategoryId);
+        // Descrição, categoria, valor, data e origem escolhidos na importação são mantidos
+        Assert.Equal("PADARIA SAO JOAO", imported.Description);
+        Assert.Equal("cat-escolhida", imported.CategoryId);
+        Assert.Equal(50m, imported.Amount);
+        Assert.Equal(StatementDate.AddDays(1), imported.Date);
+        Assert.Equal("statement_import", imported.Source);
+        await _txRepo.Received(1).UpdateAsync(imported);
+        // Sem nova transação, o saldo da conta não muda
+        await _transactionServiceMock.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<CreateTransactionRequestDto>());
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_WhenStatementImportHasNoCategory_ShouldFillCategoryFromOpenFinance()
+    {
+        // Arrange
+        var imported = StatementTx("t-imp");
+        imported.CategoryId = null;
+        var categories = Substitute.For<IRepository<Category>>();
+        categories.GetByUserIdAsync(UserId).Returns(
+            [new Category { Id = "cat-alimentacao", UserId = UserId, OpenBankingCategoryId = "11000000" }]);
+        ArrangeAccountSync([imported], PostedAccountTx("tx-banco", StatementDate));
+        _unitOfWorkMock.Categories.Returns(categories);
+
+        // Act
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("tx-banco", imported.ExternalId);
+        Assert.Equal("cat-alimentacao", imported.CategoryId);
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_WithSeveralStatementImportCandidates_ShouldMatchOneToOne()
+    {
+        // Dois lançamentos iguais importados e três no banco: cada um do banco adota um diferente;
+        // o terceiro, sem candidata livre, é criado normalmente.
+        var first = StatementTx("t-imp-1");
+        var second = StatementTx("t-imp-2");
+        ArrangeAccountSync(
+            [first, second],
+            PostedAccountTx("tx-a", StatementDate),
+            PostedAccountTx("tx-b", StatementDate),
+            PostedAccountTx("tx-c", StatementDate));
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        Assert.Equal("tx-a", first.ExternalId);
+        Assert.Equal("tx-b", second.ExternalId);
+        await _transactionServiceMock.Received(1).CreateAsync(
+            UserId, Arg.Is<CreateTransactionRequestDto>(r => r.ExternalId == "tx-c" && r.Source == "bank_sync"));
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_WhenStatementImportAlreadyReconciled_ShouldNotAdoptIt()
+    {
+        var reconciled = StatementTx("t-imp", externalId: "tx-outro");
+        ArrangeAccountSync([reconciled], PostedAccountTx("tx-banco", StatementDate));
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        Assert.Equal("tx-outro", reconciled.ExternalId);
+        await _txRepo.DidNotReceive().UpdateAsync(reconciled);
+        await _transactionServiceMock.Received(1).CreateAsync(
+            UserId, Arg.Is<CreateTransactionRequestDto>(r => r.ExternalId == "tx-banco"));
+    }
+
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("bank_sync")]
+    [InlineData("recurring")]
+    public async Task SyncNowAsync_ShouldIgnoreAccountCandidatesFromOtherSources(string source)
+    {
+        var other = StatementTx("t-outra", source: source);
+        ArrangeAccountSync([other], PostedAccountTx("tx-banco", StatementDate));
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        Assert.Null(other.ExternalId);
+        await _txRepo.DidNotReceive().UpdateAsync(other);
+        await _transactionServiceMock.Received(1).CreateAsync(
+            UserId, Arg.Is<CreateTransactionRequestDto>(r => r.ExternalId == "tx-banco" && r.Source == "bank_sync"));
+    }
+
+    [Theory]
+    [InlineData(50.01, 0, TransactionType.Expense)] // valor diferente
+    [InlineData(50, 2, TransactionType.Expense)]    // data fora da tolerância de 1 dia
+    [InlineData(50, 0, TransactionType.Income)]     // direção oposta
+    public async Task SyncNowAsync_WhenNoStatementImportMatches_ShouldCreateTransaction(double amount, int daysApart, TransactionType type)
+    {
+        var imported = StatementTx("t-imp", amount: (decimal)amount, date: StatementDate.AddDays(daysApart), type: type);
+        ArrangeAccountSync([imported], PostedAccountTx("tx-banco", StatementDate));
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        Assert.Null(imported.ExternalId);
+        await _transactionServiceMock.Received(1).CreateAsync(
+            UserId, Arg.Is<CreateTransactionRequestDto>(r => r.ExternalId == "tx-banco" && r.Source == "bank_sync"));
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_WhenAdoptedStatementImportIsSyncedAgain_ShouldStayIdempotent()
+    {
+        // Reprocessamento: o lançamento do banco já tem ExternalId gravado na transação adotada.
+        var adopted = StatementTx("t-imp", externalId: "tx-banco");
+        adopted.OpenBankingCategoryId = "11000000";
+        ArrangeAccountSync([adopted], PostedAccountTx("tx-banco", StatementDate));
+        _txRepo.GetByExternalIdAsync(UserId, "tx-banco").Returns(adopted);
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        Assert.Equal("tx-banco", adopted.ExternalId);
+        await _txRepo.DidNotReceive().UpdateAsync(Arg.Any<Transaction>());
+        await _transactionServiceMock.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<CreateTransactionRequestDto>());
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_ForAccount_ShouldLoadStatementImportCandidatesOncePerSync()
+    {
+        // Candidatas a partir de 1 dia antes da janela do sync (10 dias antes do último sync), numa única consulta.
+        ArrangeAccountSync([], PostedAccountTx("tx-a", StatementDate), PostedAccountTx("tx-b", StatementDate));
+
+        await _service.SyncNowAsync(UserId, AccountConnectionId, CancellationToken.None);
+
+        await _txRepo.Received(1).GetByAccountInPeriodAsync(
+            UserId, MmAccountId, AccountLastSyncAt.AddDays(-10).Date.AddDays(-1), null);
+    }
+
+    [Fact]
+    public async Task SyncNowAsync_ForCreditCard_ShouldNotLoadStatementImportCandidates()
+    {
+        ArrangeCreditCardSync(PostedCardTx("tx-banco", ImportedPurchaseDate));
+        _cardTxRepo.GetByCardAsync(UserId, CardId).Returns([]);
+
+        await _service.SyncNowAsync(UserId, CardConnectionId, CancellationToken.None);
+
+        await _txRepo.DidNotReceive().GetByAccountInPeriodAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<DateTime>(), Arg.Any<DateTime?>());
     }
 }

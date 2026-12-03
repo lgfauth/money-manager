@@ -354,28 +354,36 @@ public class InvoiceImportReviewService : IInvoiceImportReviewService
     /// O valor do item precisa estar em alguma célula da linha citada (aba + linha) e, quando a linha tiver
     /// data, a data do item também.
     /// </summary>
-    internal static bool MatchesSpreadsheetRow(InvoiceImportItem item, SpreadsheetContent spreadsheet)
+    internal static bool MatchesSpreadsheetRow(InvoiceImportItem item, SpreadsheetContent spreadsheet) =>
+        MatchesSpreadsheetRow(item.Source?.Sheet, item.Source?.Row, item.Amount, item.Date, spreadsheet);
+
+    /// <summary>
+    /// Conferência de um lançamento lido da planilha (fatura ou extrato): o valor precisa estar em alguma célula
+    /// da linha citada (aba + linha) e, quando a linha tiver data, a data também.
+    /// </summary>
+    internal static bool MatchesSpreadsheetRow(
+        string? sheetName, int? rowNumber, decimal itemAmount, DateTime? itemDate, SpreadsheetContent spreadsheet)
     {
-        if (item.Source?.Row is not { } rowNumber)
+        if (rowNumber is null)
             return false;
 
-        var sheet = item.Source.Sheet is { } name
+        var sheet = sheetName is { } name
             ? spreadsheet.Sheets.FirstOrDefault(s => string.Equals(s.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
             : spreadsheet.Sheets.Count == 1 ? spreadsheet.Sheets[0] : null;
         var row = sheet?.Rows.FirstOrDefault(r => r.Number == rowNumber);
         if (row is null)
             return false;
 
-        var amount = Math.Round(Math.Abs(item.Amount), 2);
+        var amount = Math.Round(Math.Abs(itemAmount), 2);
         if (!row.Cells.Any(c => TryParseSpreadsheetAmount(c, out var v) && Math.Round(Math.Abs(v), 2) == amount))
             return false;
 
         var rowDates = row.Cells.Select(ParseSpreadsheetDate).Where(d => d is not null).Select(d => d!.Value).ToList();
-        if (rowDates.Count == 0 || item.Date is null)
+        if (rowDates.Count == 0 || itemDate is null)
             return true;
 
-        var itemDate = item.Date.Value.Date;
-        return rowDates.Any(d => d.Day == itemDate.Day && d.Month == itemDate.Month && (d.Year is null || d.Year == itemDate.Year));
+        var date = itemDate.Value.Date;
+        return rowDates.Any(d => d.Day == date.Day && d.Month == date.Month && (d.Year is null || d.Year == date.Year));
     }
 
     private static readonly System.Text.RegularExpressions.Regex IsoDateRegex =

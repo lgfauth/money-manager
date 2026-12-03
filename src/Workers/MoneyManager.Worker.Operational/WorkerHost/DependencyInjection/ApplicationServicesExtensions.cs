@@ -48,6 +48,12 @@ internal static class ApplicationServicesExtensions
         // Anthropic:ApiKey / Anthropic:Model, compartilhados com a API, pelo mesmo ponto de registro.
         services.AddAnthropicClient(TimeSpan.FromMinutes(10));
         services.AddScoped<IInvoiceDocumentAnalysisService, AnthropicInvoiceDocumentAnalysisService>();
+        // Importação de extrato (PDF, imagens e .xlsx): leitura do documento pela IA (mesmo cliente),
+        // regras e comparação com a conta, e o processamento da fila (StatementImportWorker)
+        services.AddScoped<IStatementDocumentAnalysisService, AnthropicStatementDocumentAnalysisService>();
+        services.AddScoped<IAccountStatementImportEligibilityService, AccountStatementImportEligibilityService>();
+        services.AddScoped<IStatementImportReviewService, StatementImportReviewService>();
+        services.AddScoped<IStatementImportProcessingService, StatementImportProcessingService>();
         services.AddScoped<ICreditCardImportEligibilityService, CreditCardImportEligibilityService>();
         services.AddScoped<IInvoiceImportReviewService, InvoiceImportReviewService>();
         services.AddScoped<IInvoiceImportProcessingService, InvoiceImportProcessingService>();

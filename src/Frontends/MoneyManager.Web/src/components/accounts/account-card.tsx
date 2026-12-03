@@ -1,8 +1,10 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { MoreHorizontal, Pencil, Trash2, Unplug } from "lucide-react";
+import { FileUp, MoreHorizontal, Pencil, Trash2, Unplug } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,8 +21,16 @@ import type { AccountResponseDto } from "@/types/account";
 const accountTypeLabels: Record<string, string> = {
   Checking: "Conta Corrente",
   Savings: "Poupança",
+  Investment: "Investimento",
   Cash: "Dinheiro",
 };
+
+/** Importação de extrato no item da conta; ausente em contas que não aceitam extrato (ex.: dinheiro). */
+export interface AccountStatementImportAction {
+  /** Motivo do bloqueio (conta sincronizada pelo Open Finance); null quando a importação está liberada. */
+  blockedReason: string | null;
+  onImport: () => void;
+}
 
 interface AccountCardProps {
   account: AccountResponseDto;
@@ -28,6 +38,7 @@ interface AccountCardProps {
   onEdit: () => void;
   onDelete: () => void;
   onUnlink?: () => void;
+  statementImport?: AccountStatementImportAction;
 }
 
 export function AccountCard({
@@ -36,6 +47,7 @@ export function AccountCard({
   onEdit,
   onDelete,
   onUnlink,
+  statementImport,
 }: AccountCardProps) {
   const { formatMonetaryValue } = useMoneyPrivacy();
   const formattedBalance = formatMonetaryValue(account.balance, account.currency);
@@ -91,6 +103,7 @@ export function AccountCard({
         </DropdownMenu>
       }
       syncBadge={syncInfo ? <BankSyncStatus syncInfo={syncInfo} /> : undefined}
+      action={statementImport ? <StatementImportButton {...statementImport} accountId={account.id} /> : undefined}
     >
       <div>
         <p
@@ -106,5 +119,42 @@ export function AccountCard({
         </Badge>
       </div>
     </FinancialEntityCard>
+  );
+}
+
+/**
+ * Botão "Importar extrato" do item da conta. Em conta sincronizada fica com aparência de desabilitado
+ * mas continua focável: ao tocar, explica o motivo (um botão `disabled` não daria o aviso no celular).
+ */
+function StatementImportButton({
+  accountId,
+  blockedReason,
+  onImport,
+}: AccountStatementImportAction & { accountId: string }) {
+  const reasonId = `statement-import-blocked-${accountId}`;
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-disabled={blockedReason ? true : undefined}
+        aria-describedby={blockedReason ? reasonId : undefined}
+        title={blockedReason ?? undefined}
+        className={cn("h-7 px-2 text-xs", blockedReason && "cursor-not-allowed opacity-50")}
+        onClick={() => {
+          if (blockedReason) toast.info(blockedReason, { id: reasonId });
+          else onImport();
+        }}
+      >
+        <FileUp className="mr-1 h-3.5 w-3.5" />
+        Importar extrato
+      </Button>
+      {blockedReason && (
+        <span id={reasonId} className="sr-only">
+          {blockedReason}
+        </span>
+      )}
+    </>
   );
 }

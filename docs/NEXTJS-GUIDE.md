@@ -43,8 +43,8 @@ app/
     template.tsx
     page.tsx        ← dashboard home
     transactions/
-    accounts/
-    bancos-e-contas/ ← unified accounts + credit cards list; the "Cartões de Crédito" section holds the invoice import entry points ("Importar fatura", "Importações de fatura")
+    accounts/       ← `/accounts` only redirects to Bancos e Contas; statement-imports/ holds the account statement import (spec 011: list of the 20 most recent, new = upload of OFX, PDF, images or `.xlsx` with `?accountId=`, [importId] = reading progress/failure, review/confirmation, result)
+    bancos-e-contas/ ← unified accounts + credit cards list; the "Contas" section holds the statement import entry points ("Importar extrato", "Importações de extrato" and the "Importar extrato" button on each account item, shown disabled with the reason on accounts synced by Open Finance and hidden on Cash accounts); the "Cartões de Crédito" section holds the invoice import entry points ("Importar fatura", "Importações de fatura")
     bank-connections/
     budgets/
     categories/
@@ -67,13 +67,14 @@ components/
   shared/           ← reusable cross-feature components (page-header, empty-state, confirm-dialog, stat-card)
   charts/           ← Recharts wrappers (bar, line, area, pie/donut, tooltip)
   transactions/     ← feature-specific components
-  accounts/
+  accounts/         ← account-card (includes the "Importar extrato" action) and account-form
   bancos-e-contas/
   bank-connections/
   budgets/
   categories/       ← create-default-categories-button (categories page and invoice import review)
   credit-cards/
   invoice-imports/  ← AI invoice import (header indicator, transition watcher with toasts; upload: card picker, file picker with drag-and-drop/camera; status badge, processing steps, invoice summary/warnings, review: holders, items list, item editor sheet, totals/confirmation, result)
+  statement-imports/ ← account statement import (header indicator, transition watcher with toasts; upload: account picker with synced accounts disabled, file picker with drag-and-drop/camera/thumbnails/image order; status badge, processing steps, statement summary/warnings, balance comparison, review: items in three groups — Novos, Possíveis duplicados, Já cadastrados (read-only, with the matching transaction) — item editor sheet with income/expense and categories filtered by type, totals/confirmation, result)
   dashboard/        ← dashboard blocks (data from /api/reports/overview + /api/dashboard/summary)
   financial-health/
   receipts/
@@ -102,6 +103,7 @@ lib/
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
   invoice-import.ts ← invoice import labels, route helper, active statuses, polling interval, date formatting
+  statement-import.ts ← statement import routes, labels, upload limits/messages and file classification (mirrors CreateStatementImportValidator: one OFX, one PDF, 1–10 images or one `.xlsx`, no mixing; reuses the invoice classification for PDF/images/`.xlsx`), item warning texts, review groups and rules mirrored from the backend (93-day/future date, blocking warnings, draft state, confirm payload, `compareStatementBalance`) — guidance only, the API revalidates
   invoice-import-review.ts ← review rules mirrored from the backend (blocking warnings, 60-day/future date, card schedule tolerance, totals, confirm payload) — guidance only, the API revalidates. `documentComparisonTotal` picks the invoice total compared with the selected items: the printed totals of the chosen holders (`printedTotalAmount`), else the period total (`periodTotalAmount`), else the statement total
   money-privacy.ts  ← currency formatting / value masking helpers
   query-client.ts   ← QueryClient singleton + queryKeys registry
@@ -112,6 +114,7 @@ stores/
   auth-store.ts     ← Zustand auth state
   breadcrumb-store.ts
   invoice-import-draft-store.ts ← persisted (localStorage) review drafts of invoice imports
+  statement-import-draft-store.ts ← persisted (localStorage) review drafts of statement imports
   money-privacy-store.ts
   settings-store.ts
   ui-store.ts
@@ -530,6 +533,7 @@ Existing stores:
 - `auth-store.ts` — user, token, isAuthenticated, isHydrated; `login`, `logout`, `hydrate`
 - `breadcrumb-store.ts` — page breadcrumb labels
 - `invoice-import-draft-store.ts` — local draft of the invoice import review (selected holders, item selection and edits), per import, persisted in `localStorage` (`mm_invoice_import_drafts`) with zustand `persist`; see "Local drafts of server data" below
+- `statement-import-draft-store.ts` — local draft of the statement import review (item selection and edits), per import and version, persisted in `localStorage` (`mm_statement_import_drafts`); same rules as the invoice drafts (cleared on confirm/discard, when the import leaves `AwaitingReview`, on logout and on another user's login)
 - `money-privacy-store.ts` — whether monetary values are hidden
 - `settings-store.ts` — persisted user display preferences (currency, locale)
 - `ui-store.ts` — sidebar open/collapsed state
@@ -660,15 +664,15 @@ New protected pages placed inside the `(dashboard)/` route group are automatical
 
 - **Money privacy toggle**: `money-privacy-store.ts` + `use-money-privacy.ts` allow users to hide all monetary values across the app. Components read from this store rather than implementing their own hide/show logic.
 
-- **Conditional polling for background jobs**: `use-invoice-imports.ts` polls an import only while it is active (`Queued`, `Processing`, `Confirming`) through a `refetchInterval` function that returns `false` in final states; the interval pauses with the tab hidden (TanStack Query default) and the query refetches on window focus. Follow this pattern for any job processed by the Worker — never poll unconditionally. The list (`useRecentInvoiceImports`, shared by the list page, the header indicator `InvoiceImportIndicator` and the toast watcher `InvoiceImportWatcher` rendered in the dashboard layout) polls every 10 s only while some job is active; with none, it queries only on load and on window focus.
+- **Conditional polling for background jobs**: `use-invoice-imports.ts` polls an import only while it is active (`Queued`, `Processing`, `Confirming`) through a `refetchInterval` function that returns `false` in final states; the interval pauses with the tab hidden (TanStack Query default) and the query refetches on window focus. Follow this pattern for any job processed by the Worker — never poll unconditionally. The list (`useRecentInvoiceImports`, shared by the list page, the header indicator `InvoiceImportIndicator` and the toast watcher `InvoiceImportWatcher` rendered in the dashboard layout) polls every 10 s only while some job is active; with none, it queries only on load and on window focus. Statement imports follow the same pattern with their own pair: `useStatementImport`/`useRecentStatementImports` (`use-statement-imports.ts`), `StatementImportIndicator` next to the invoice indicator in the header and `StatementImportWatcher` in the dashboard layout; each indicator renders only while it has imports in progress or awaiting review.
 
-- **Background job notifications**: `InvoiceImportWatcher` compares each list response with the previous one and shows a `sonner` toast when an import goes from active to `AwaitingReview` or `Failed`. The first response after loading the page only records the statuses (nothing is notified again after a reload), and the toast is skipped when the user is on that import's page or the import detail cache already shows the new status.
+- **Background job notifications**: `InvoiceImportWatcher` compares each list response with the previous one and shows a `sonner` toast when an import goes from active to `AwaitingReview` or `Failed`. The first response after loading the page only records the statuses (nothing is notified again after a reload), and the toast is skipped when the user is on that import's page or the import detail cache already shows the new status. `StatementImportWatcher` does the same for statement imports, but only for jobs leaving `Queued`/`Processing` (AI reading of PDF, images and `.xlsx`); OFX imports are read during the upload and arrive ready, so they never trigger a toast.
 
 - **Multipart upload with progress**: `useCreateInvoiceImport` (`use-invoice-imports.ts`) sends the invoice files with `XMLHttpRequest` instead of `apiClient.postForm`, because `fetch` does not report upload progress. It sends the same Bearer token and cookie as `apiClient`, handles `401` the same way and exposes `progress` (0–100). Upload limits and messages mirror `CreateInvoiceImportValidator` in `lib/invoice-import.ts` (`validateInvoiceImportFiles`), so invalid batches are refused without calling the API; files without a browser-reported type get it from the extension before sending. On errors the page keeps the chosen files.
 
 - **No service worker / no push**: the Web has no service worker and no browser (Web Push) notifications — users are notified only inside the app (header indicator and toasts). `lib/legacy-service-worker-cleanup.ts`, called once by the dashboard layout, unregisters the old `/sw.js` and its push subscription in browsers that installed it before it was removed (spec 004); it is temporary and can be deleted in a future version. Do not add a service worker for notifications.
 
-- **Derived server lists need explicit invalidation**: `useInvoiceImportEligibleCards` (`GET /api/credit-card-invoice-imports/eligible-cards`) depends on the user's cards and on which ones are synced by Open Finance, but lives under its own key (`queryKeys.invoiceImportEligibleCards`). Every mutation that changes either — create/update/delete card (`use-credit-cards.ts`) and complete onboarding, sync, disconnect or unlink (`use-bank-connections.ts`) — invalidates it too; with the default `staleTime` (5 min) and `refetchOnWindowFocus: false`, a missed invalidation leaves the UI stale until logout. When adding a query derived from other entities, add its key to the mutations of those entities.
+- **Derived server lists need explicit invalidation**: `useInvoiceImportEligibleCards` (`GET /api/credit-card-invoice-imports/eligible-cards`) depends on the user's cards and on which ones are synced by Open Finance, but lives under its own key (`queryKeys.invoiceImportEligibleCards`). Every mutation that changes either — create/update/delete card (`use-credit-cards.ts`) and complete onboarding, sync, disconnect or unlink (`use-bank-connections.ts`) — invalidates it too; with the default `staleTime` (5 min) and `refetchOnWindowFocus: false`, a missed invalidation leaves the UI stale until logout. The same applies to `useStatementImportAccounts` (`GET /api/account-statement-imports/accounts`, `queryKeys.statementImportAccounts`): create/update/delete account (`use-accounts.ts`) and the same bank connection mutations invalidate it, and confirming a statement import (`useConfirmStatementImport`) invalidates accounts, transactions, the eligible accounts and the dashboard. When adding a query derived from other entities, add its key to the mutations of those entities.
 
 - **Local drafts of server data**: the invoice import review keeps the user's unsaved work in `invoice-import-draft-store.ts`, never the server data itself (that stays in TanStack Query). A draft stores the import `version`; `InvoiceImportReview` restores it only when the version still matches (`restoreReviewState` in `lib/invoice-import-review.ts`) and otherwise discards it with a warning. It saves only when the state differs from the server's (`isSameReviewState`) and offers "Desfazer alterações". Drafts hold invoice descriptions and amounts, so they are cleared on confirm/discard (mutation `onSuccess`), when the import leaves `AwaitingReview` or returns `404`, on `logout()` and when another user logs in on the same browser (`ensureOwner`); drafts untouched for 30 days are dropped.
 
