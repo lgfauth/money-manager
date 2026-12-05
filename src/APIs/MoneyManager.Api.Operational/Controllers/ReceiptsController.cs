@@ -22,7 +22,7 @@ public class ReceiptsController : ControllerBase
 
     [HttpPost("analyze")]
     [RequestSizeLimit(10 * 1024 * 1024)]
-    public async Task<IActionResult> Analyze([FromForm] IFormFile? file)
+    public async Task<IActionResult> Analyze(IFormFile? file)
     {
         if (file == null || file.Length == 0)
             return this.ApiBadRequest("Arquivo não enviado ou está vazio.");

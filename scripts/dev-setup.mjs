@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// Prepara a configuração local de desenvolvimento do ambiente operativo
-// (API Operacional, Worker e Web). Idempotente: só preenche valores ausentes,
-// vazios ou placeholders — nunca sobrescreve o que já foi configurado à mão.
+// Prepara a configuração local de desenvolvimento dos ambientes operativo
+// (API Operacional, Worker e Web) e administrativo (API Backoffice e Backoffice).
+// Idempotente: só preenche valores ausentes, vazios ou placeholders — nunca
+// sobrescreve o que já foi configurado à mão.
 //
 // Arquivos tocados (todos ignorados pelo git):
 //   src/APIs/MoneyManager.Api.Operational/appsettings.Development.json
 //   src/Workers/MoneyManager.Worker.Operational/appsettings.Development.json
+//   src/APIs/MoneyManager.Api.Backoffice/appsettings.Development.json
 //   src/Frontends/MoneyManager.Web/.env.local
+//   src/Frontends/MoneyManager.Backoffice/.env.local
 //
-// Uso: node scripts/dev-setup.mjs   (chamado pelo ./dev.sh operational|full)
+// Uso: node scripts/dev-setup.mjs   (chamado pelo ./dev.sh em todos os cenários)
 // Nunca imprime segredos.
 
 import { randomBytes } from "node:crypto";
@@ -20,13 +23,23 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const API_FILE = join(ROOT, "src/APIs/MoneyManager.Api.Operational/appsettings.Development.json");
 const WORKER_FILE = join(ROOT, "src/Workers/MoneyManager.Worker.Operational/appsettings.Development.json");
 const WEB_DIR = join(ROOT, "src/Frontends/MoneyManager.Web");
+const ADMIN_API_FILE = join(ROOT, "src/APIs/MoneyManager.Api.Backoffice/appsettings.Development.json");
+const BACKOFFICE_DIR = join(ROOT, "src/Frontends/MoneyManager.Backoffice");
 
 const MONGO_URL = process.env.DEV_MONGO_URL ?? "mongodb://localhost:27017";
 const MONGO_DB = process.env.DEV_MONGO_DB ?? "MoneyManagerDev";
 const API_URL = "http://localhost:5000";
 const WEB_ORIGIN = "http://localhost:3000";
+const ADMIN_API_URL = "http://localhost:5243";
+const BACKOFFICE_ORIGIN = "http://localhost:3010";
 
-const PLACEHOLDER_MARKERS = ["${", "CHANGE_ME", "strong_text_for_secret_here", "mongo_connection_string"];
+const PLACEHOLDER_MARKERS = [
+  "${",
+  "CHANGE_ME",
+  "strong_text_for_secret_here",
+  "mongo_connection_string",
+  "change-this-admin-secret-key",
+];
 
 const changes = [];
 const warnings = [];
@@ -151,6 +164,47 @@ if (!existsSync(envLocal)) {
 } else if (!/^NEXT_PUBLIC_API_URL=/m.test(readFileSync(envLocal, "utf8"))) {
   appendFileSync(envLocal, `\nNEXT_PUBLIC_API_URL=${API_URL}\n`);
   changes.push(`Web: NEXT_PUBLIC_API_URL=${API_URL} adicionado ao .env.local`);
+}
+
+// --- API Backoffice ---
+
+const adminApi = loadJson(ADMIN_API_FILE);
+ensureMongo(adminApi, "API Backoffice");
+
+// Assina os tokens do portal; o appsettings.json traz um placeholder que o EnvCheck rejeita
+const adminAuth = section(adminApi, "AdminAuth");
+if (isPlaceholder(adminAuth.SecretKey) || adminAuth.SecretKey.length < 32) {
+  adminAuth.SecretKey = randomKey(48);
+  changes.push("API Backoffice: AdminAuth.SecretKey gerada (somente dev)");
+}
+
+// Login do portal (usuário único; com AdminAuth.Users preenchido, é ele que vale)
+const hasAdminUsers = Array.isArray(adminAuth.Users) && adminAuth.Users.length > 0;
+if (!hasAdminUsers && isPlaceholder(adminAuth.Password)) {
+  adminAuth.Password = randomBytes(12).toString("base64url");
+  changes.push(`API Backoffice: senha do admin gerada — veja AdminAuth.Password em ${relative(ADMIN_API_FILE)}`);
+}
+
+// CORS: só importa se o Development definir a lista, porque ela substitui a do appsettings.json
+const adminCors = adminApi.AdminCors?.AllowedOrigins;
+if (Array.isArray(adminCors) && !adminCors.includes(BACKOFFICE_ORIGIN)) {
+  adminCors.push(BACKOFFICE_ORIGIN);
+  changes.push(`API Backoffice: ${BACKOFFICE_ORIGIN} incluído em AdminCors.AllowedOrigins`);
+}
+
+saveJson(ADMIN_API_FILE, adminApi);
+
+// --- Backoffice ---
+
+// O portal chama a API pelo proxy do próprio Next (/api/proxy), que lê ADMIN_API_URL no servidor
+const backofficeEnv = join(BACKOFFICE_DIR, ".env.local");
+const backofficeEnvText = existsSync(backofficeEnv) ? readFileSync(backofficeEnv, "utf8") : null;
+if (backofficeEnvText === null) {
+  writeFileSync(backofficeEnv, `ADMIN_API_URL=${ADMIN_API_URL}\n`, "utf8");
+  changes.push(`criado src/Frontends/MoneyManager.Backoffice/.env.local (ADMIN_API_URL=${ADMIN_API_URL})`);
+} else if (!/^(NEXT_PUBLIC_)?ADMIN_API_URL=/m.test(backofficeEnvText)) {
+  appendFileSync(backofficeEnv, `\nADMIN_API_URL=${ADMIN_API_URL}\n`);
+  changes.push(`Backoffice: ADMIN_API_URL=${ADMIN_API_URL} adicionado ao .env.local`);
 }
 
 // --- Resumo (sem segredos) ---

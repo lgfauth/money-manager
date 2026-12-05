@@ -36,7 +36,7 @@ public class CreditCardInvoiceImportsController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(CreateInvoiceImportValidator.MaxRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = CreateInvoiceImportValidator.MaxRequestBytes)]
-    public async Task<IActionResult> Create([FromForm] string? creditCardId, [FromForm] List<IFormFile>? files)
+    public async Task<IActionResult> Create([FromForm] string? creditCardId, List<IFormFile>? files)
     {
         var request = new CreateInvoiceImportRequestDto { CreditCardId = creditCardId ?? string.Empty };
         foreach (var file in files ?? [])

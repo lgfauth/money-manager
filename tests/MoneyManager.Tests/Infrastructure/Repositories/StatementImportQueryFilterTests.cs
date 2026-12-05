@@ -78,5 +78,5 @@ public class StatementImportQueryFilterTests
     }
 
     private static BsonDocument Render<T>(FilterDefinition<T> filter) =>
-        filter.Render(BsonSerializer.LookupSerializer<T>(), BsonSerializer.SerializerRegistry);
+        filter.Render(new RenderArgs<T>(BsonSerializer.LookupSerializer<T>(), BsonSerializer.SerializerRegistry));
 }

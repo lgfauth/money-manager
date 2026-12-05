@@ -27,9 +27,9 @@ export default function DocumentEditorPage() {
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // isLoading já começa true; ao trocar de slug o App Router monta a página de novo
   useEffect(() => {
     if (!slug) return;
-    setIsLoading(true);
     getLegalDocument(slug)
       .then((data) => {
         setDoc(data);

@@ -57,8 +57,15 @@ export default function AuditPage() {
     }
   }
 
+  // Carga inicial: o estado já começa carregando e sem erro, então só atualiza na resposta
   useEffect(() => {
-    loadAuditData();
+    getAuditActions(50)
+      .then(setItems)
+      .catch((requestError: unknown) => {
+        setError(requestError instanceof Error ? requestError.message : "Falha ao carregar auditoria");
+        setItems([]);
+      })
+      .finally(() => setIsLoading(false));
   }, []);
 
   return (

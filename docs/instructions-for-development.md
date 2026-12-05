@@ -66,12 +66,12 @@ projetos Next.js independentes, cada um consumindo apenas a sua respectiva API.
 |---|---|
 | Runtime / linguagem | .NET 10 / C# (recursos estáveis mais recentes) |
 | Web framework | ASP.NET Core Web API |
-| Banco de dados | MongoDB (driver oficial `MongoDB.Driver` 2.25 — **sem EF Core**) |
+| Banco de dados | MongoDB (driver oficial `MongoDB.Driver` 3.14 — **sem EF Core**) |
 | Autenticação | JWT Bearer (`Microsoft.AspNetCore.Authentication.JwtBearer`) |
 | Hash de senha | `BCrypt.Net-Next` |
 | Validação | **FluentValidation** (validators registrados por assembly scan e invocados explicitamente nos controllers; nunca dentro dos services) |
 | Logging | NLog via `ILogger<T>` (`NLog.Web.AspNetCore`) |
-| Documentação de API | Swashbuckle (Swagger) — habilitado apenas em `Development` |
+| Documentação de API | Swashbuckle 6.9 (Swagger) — habilitado apenas em `Development` |
 | Cache | `Microsoft.Extensions.Caching.Memory` |
 | Markdown (backoffice) | `Markdig` |
 | IA (Anthropic) | SDK oficial `Anthropic` 13.8 (no `MoneyManager.Infrastructure`; API versão `2026-10-21`). Cliente registrado em um só ponto, `AddAnthropicClient` (`Services/AI/AnthropicServiceCollectionExtensions.cs`), usado pela API Operacional (100 s) e pelo Worker (10 min), sobre o `HttpClient` nomeado `"anthropic"` do `IHttpClientFactory`, com a chave de `Anthropic:ApiKey` e sem novas tentativas automáticas. Exceção: o assistente financeiro usa um cliente próprio (`AddAnthropicAssistantLlmClient`, `HttpClient` `"anthropic-assistant"`) com `Assistant:MaxRetries` novas tentativas em 429/5xx e tempo limite `Assistant:TimeoutSeconds` |
@@ -80,7 +80,7 @@ projetos Next.js independentes, cada um consumindo apenas a sua respectiva API.
 
 ### Frontend (Next.js)
 
-**Web (usuário final)** — Next.js 16.4.3, React 19, TypeScript 5:
+**Web (usuário final)** — Next.js 16.4.6, React 19, TypeScript 5:
 
 | Biblioteca | Uso |
 |---|---|

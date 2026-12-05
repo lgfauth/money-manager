@@ -284,6 +284,12 @@ The example has no GET endpoint, so it returns 201 without a `Location` header.
 If a GET-by-ID action is implemented, use `CreatedAtAction` to reference it. 
 Let service exceptions reach the middleware rather than converting every failure to 400.
 
+For file uploads (`multipart/form-data`), declare `IFormFile` / `List<IFormFile>` parameters **without**
+`[FromForm]`: `[ApiController]` already binds them from the form, and Swashbuckle (6.3+) fails to
+generate the Swagger document when `[FromForm]` is applied to an `IFormFile`. Plain form fields
+keep `[FromForm]` (e.g. `Create([FromForm] string? accountId, List<IFormFile>? files)` in
+`AccountStatementImportsController`).
+
 **Step 6 — Register in `Program.cs`**:
 
 ```csharp

@@ -41,7 +41,7 @@ money-manager/
 
 - **.NET 10 SDK**
 - **Node.js + npm**
-- **MongoDB** acessível em `mongodb://localhost:27017` — os cenários operativos do `dev.sh`
+- **MongoDB** acessível em `mongodb://localhost:27017` — todos os cenários do `dev.sh`
   sobem o contêiner Docker `mongodb` (mongo:7) automaticamente; sem o script:
   ```bash
   docker run -d --name mongodb -p 27017:27017 mongo:7
@@ -60,14 +60,20 @@ Na raiz do repositório, `./dev.sh` sobe os cenários de desenvolvimento com um 
 ./dev.sh setup         # Só prepara MongoDB e a configuração local, sem iniciar nada
 ```
 
-Nos cenários operativos (`operational`, `full`, `worker`, `all` e `setup`), o script antes:
+Em todos os cenários (inclusive `admin` e `setup`), o script antes:
 - sobe o MongoDB no Docker se a porta 27017 estiver livre;
-- roda `scripts/dev-setup.mjs`, que completa `appsettings.Development.json` (API e Worker) e
-  `src/Frontends/MoneyManager.Web/.env.local` — MongoDB local (banco `MoneyManagerDev`),
-  `Jwt:SecretKey` e `Encryption:Key` gerados quando são placeholder (a mesma chave de
-  criptografia na API e no Worker), chave da Anthropic copiada entre API e Worker e
-  `http://localhost:3000` no CORS. Valores já configurados não são alterados, nenhum segredo
-  é impresso e esses arquivos são ignorados pelo git;
+- roda `scripts/dev-setup.mjs`, que completa a configuração local quando um valor está
+  ausente, vazio ou é placeholder. Valores já configurados não são alterados, nenhum segredo
+  é impresso e esses arquivos são ignorados pelo git:
+  - `appsettings.Development.json` da API Operacional e do Worker: MongoDB local (banco
+    `MoneyManagerDev`), `Jwt:SecretKey` e `Encryption:Key` gerados (a mesma chave de
+    criptografia na API e no Worker), chave da Anthropic copiada entre API e Worker e
+    `http://localhost:3000` no CORS;
+  - `appsettings.Development.json` da API Backoffice: MongoDB local, `AdminAuth:SecretKey`
+    gerada e `AdminAuth:Password` gerada para o login `admin` do portal (consulte a senha no
+    próprio arquivo; com `AdminAuth:Users` preenchido, a senha não é gerada);
+  - `.env.local` do Web (`NEXT_PUBLIC_API_URL`) e do Backoffice (`ADMIN_API_URL=http://localhost:5243`,
+    usado pelo proxy `/api/proxy` do portal);
 - inicia a API Operacional com `PORT=5000` (sem `PORT`, ela escuta na 8080, padrão do Railway).
 
 Para agentes de IA, o mesmo fluxo está na skill `.claude/skills/run-money/`.

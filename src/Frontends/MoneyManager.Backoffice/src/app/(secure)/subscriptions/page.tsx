@@ -45,8 +45,14 @@ export default function SubscriptionsPage() {
     }
   }
 
+  // Carga inicial: o estado já começa carregando e sem erro, então só atualiza na resposta
   useEffect(() => {
-    fetchUsers();
+    getSubscriptions()
+      .then(setUsers)
+      .catch((requestError: unknown) => {
+        setError(requestError instanceof Error ? requestError.message : "Erro ao carregar usuários");
+      })
+      .finally(() => setIsLoading(false));
   }, []);
 
   async function handleActivate() {

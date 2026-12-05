@@ -11,14 +11,15 @@
 #
 # Pré-requisitos:
 #   - dotnet SDK e node/npm instalados
-#   - MongoDB em mongodb://localhost:27017 — os cenários operativos sobem o contêiner
+#   - MongoDB em mongodb://localhost:27017 — todos os cenários sobem o contêiner
 #     Docker `mongodb` (mongo:7) automaticamente quando a porta está livre
 #   - `npm ci` em src/Frontends/MoneyManager.Web e MoneyManager.Backoffice (feito
 #     automaticamente se `node_modules` não existir)
 #
-# Os cenários operativos (operational, full, worker, all) rodam antes scripts/dev-setup.mjs,
-# que completa appsettings.Development.json (API e Worker) e o .env.local do Web sem
-# sobrescrever valores já configurados. Esses arquivos são ignorados pelo git.
+# Todos os cenários rodam antes scripts/dev-setup.mjs, que completa os
+# appsettings.Development.json (API Operacional, Worker e API Backoffice) e os .env.local
+# do Web e do Backoffice sem sobrescrever valores já configurados. Esses arquivos são
+# ignorados pelo git.
 
 set -euo pipefail
 
@@ -78,7 +79,7 @@ ensure_mongo() {
   exit 1
 }
 
-prepare_operational() {
+prepare_local() {
   ensure_mongo
   node scripts/dev-setup.mjs
 }
@@ -146,26 +147,27 @@ check_prereqs
 
 case "${1:-}" in
   admin)
+    prepare_local
     start_api_backoffice
     start_web_backoffice
     ;;
   operational)
-    prepare_operational
+    prepare_local
     start_api_operational
     start_web_operational
     ;;
   full)
-    prepare_operational
+    prepare_local
     start_api_operational
     start_web_operational
     start_worker
     ;;
   worker)
-    prepare_operational
+    prepare_local
     start_worker
     ;;
   all)
-    prepare_operational
+    prepare_local
     start_api_backoffice
     start_api_operational
     start_web_backoffice
@@ -173,7 +175,7 @@ case "${1:-}" in
     start_worker
     ;;
   setup)
-    prepare_operational
+    prepare_local
     exit 0
     ;;
   -h|--help|"")

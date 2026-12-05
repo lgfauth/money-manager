@@ -1,4 +1,5 @@
 using MongoDB.Bson;
+using MongoDB.Driver;
 using MoneyManager.Infrastructure.Data;
 using Xunit;
 
@@ -35,12 +36,11 @@ public class MongoContextIndexTests
     {
         // Act
         var index = MongoContext.BuildAssistantProcessingIndex();
-        var keys = index.Keys.Render(
+        var renderArgs = new RenderArgs<MoneyManager.Domain.Entities.AssistantMessage>(
             MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.AssistantMessage>(),
             MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
-        var partialFilter = index.Options.PartialFilterExpression.Render(
-            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.AssistantMessage>(),
-            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+        var keys = index.Keys.Render(renderArgs);
+        var partialFilter = index.Options.PartialFilterExpression.Render(renderArgs);
 
         // Assert — só uma pergunta do usuário em andamento por vez; respostas e perguntas
         // concluídas ficam fora do índice
@@ -56,8 +56,10 @@ public class MongoContextIndexTests
         // Act
         var index = MongoContext.BuildAssistantPendingActionsTtlIndex();
         var serializer = MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.AssistantPendingAction>();
-        var keys = index.Keys.Render(serializer, MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
-        var partialFilter = index.Options.PartialFilterExpression.Render(serializer, MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+        var renderArgs = new RenderArgs<MoneyManager.Domain.Entities.AssistantPendingAction>(
+            serializer, MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+        var keys = index.Keys.Render(renderArgs);
+        var partialFilter = index.Options.PartialFilterExpression.Render(renderArgs);
 
         // Assert — vence no próprio expiresAt; confirmadas e canceladas ficam para o histórico
         Assert.Equal(MongoContext.AssistantPendingActionsTtlIndexName, index.Options.Name);

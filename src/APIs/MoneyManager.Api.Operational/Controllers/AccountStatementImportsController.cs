@@ -38,7 +38,7 @@ public class AccountStatementImportsController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(CreateStatementImportValidator.MaxRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = CreateStatementImportValidator.MaxRequestBytes)]
-    public async Task<IActionResult> Create([FromForm] string? accountId, [FromForm] List<IFormFile>? files)
+    public async Task<IActionResult> Create([FromForm] string? accountId, List<IFormFile>? files)
     {
         var request = new CreateStatementImportRequestDto { AccountId = accountId ?? string.Empty };
         foreach (var file in files ?? [])
