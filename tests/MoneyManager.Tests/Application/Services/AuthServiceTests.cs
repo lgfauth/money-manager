@@ -1,9 +1,13 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Services.Email;
 using MoneyManager.Domain.Entities;
+using MoneyManager.Domain.Enums;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Observability;
 
@@ -15,7 +19,12 @@ public class AuthServiceTests
     private readonly ITokenService _tokenServiceMock;
     private readonly ISubscriptionService _subscriptionServiceMock;
     private readonly IProcessLogger _processLoggerMock;
+    private readonly IUserTokenService _userTokenServiceMock;
+    private readonly IEmailOutboxService _emailOutboxServiceMock;
+    private readonly IEmailConfirmationEnforcementService _enforcementService = Substitute.For<IEmailConfirmationEnforcementService>();
     private readonly AuthService _authService;
+
+    private static readonly DateTime Now = new(2026, 12, 7, 15, 0, 0, DateTimeKind.Utc);
 
     public AuthServiceTests()
     {
@@ -23,7 +32,21 @@ public class AuthServiceTests
         _tokenServiceMock = Substitute.For<ITokenService>();
         _subscriptionServiceMock = Substitute.For<ISubscriptionService>();
         _processLoggerMock = Substitute.For<IProcessLogger>();
-        _authService = new AuthService(_unitOfWorkMock, _tokenServiceMock, _subscriptionServiceMock, _processLoggerMock);
+        _userTokenServiceMock = Substitute.For<IUserTokenService>();
+        _emailOutboxServiceMock = Substitute.For<IEmailOutboxService>();
+
+        // Serviço de confirmação real: o cadastro é testado com o prazo e o item da fila de verdade
+        var emailConfirmationService = new EmailConfirmationService(
+            _unitOfWorkMock,
+            _userTokenServiceMock,
+            _emailOutboxServiceMock,
+            new EmailOptions { WebBaseUrl = "https://moneymanager.com.br/" },
+            _enforcementService,
+            new FixedTimeProvider(new DateTimeOffset(Now)),
+            NullLogger<EmailConfirmationService>.Instance);
+
+        _authService = new AuthService(
+            _unitOfWorkMock, _tokenServiceMock, _subscriptionServiceMock, _processLoggerMock, emailConfirmationService);
     }
 
     [Fact]
@@ -54,6 +77,96 @@ public class AuthServiceTests
         Assert.Equal(request.Name, result.Name);
         Assert.Equal(request.Email, result.Email);
         await userRepository.Received(1).AddAsync(Arg.Any<User>());
+    }
+
+    [Fact]
+    public async Task RegisterAsync_ShouldSetSevenDayDeadlineAndQueueConfirmationWithSevenDayToken()
+    {
+        // Arrange
+        var userRepository = SetupRegistration("ana@exemplo.com");
+        _userTokenServiceMock
+            .IssueAsync(Arg.Any<string>(), UserTokenPurpose.EmailConfirmation, "ana@exemplo.com", Arg.Any<TimeSpan>())
+            .Returns("token-claro");
+
+        // Act
+        var result = await _authService.RegisterAsync(new RegisterRequestDto
+        {
+            Name = "Ana",
+            Email = "ana@exemplo.com",
+            Password = "Password123",
+        });
+
+        // Assert — prazo de 7 dias, sem confirmação, token de 7 dias e item na fila com o link do Web
+        await userRepository.Received(1).AddAsync(Arg.Is<User>(u =>
+            u.EmailConfirmedAt == null && u.EmailConfirmationDeadline == Now.AddDays(7)));
+        await _userTokenServiceMock.Received(1).IssueAsync(
+            result.Id, UserTokenPurpose.EmailConfirmation, "ana@exemplo.com", TimeSpan.FromDays(7));
+        await _emailOutboxServiceMock.Received(1).EnqueueAsync(
+            EmailType.EmailConfirmation,
+            result.Id,
+            "ana@exemplo.com",
+            Arg.Is<IReadOnlyDictionary<string, string>>(p =>
+                p[EmailTemplateCatalog.Link] == "https://moneymanager.com.br/confirm-email?token=token-claro"
+                && p[EmailTemplateCatalog.Name] == "Ana"
+                && p[EmailTemplateCatalog.Email] == "ana@exemplo.com"
+                && p[EmailTemplateCatalog.Validity] == "7 dias"));
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WhenQueueingTheConfirmationFails_ShouldStillRegister()
+    {
+        // Arrange
+        var userRepository = SetupRegistration("ana@exemplo.com");
+        _userTokenServiceMock
+            .IssueAsync(default!, default, default!, default)
+            .ReturnsForAnyArgs("token-claro");
+        _emailOutboxServiceMock
+            .EnqueueAsync(default, default, default!, default!)
+            .ThrowsAsyncForAnyArgs(new TimeoutException("mongo indisponível"));
+
+        // Act
+        var result = await _authService.RegisterAsync(new RegisterRequestDto
+        {
+            Name = "Ana",
+            Email = "ana@exemplo.com",
+            Password = "Password123",
+        });
+
+        // Assert — o cadastro responde igual
+        Assert.Equal("ana@exemplo.com", result.Email);
+        await userRepository.Received(1).AddAsync(Arg.Any<User>());
+        await _subscriptionServiceMock.Received(1).InitializeFreeAsync(result.Id);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_WithExistingEmail_ShouldNotQueueConfirmation()
+    {
+        // Arrange
+        var userRepository = Substitute.For<IUserRepository>();
+        userRepository.GetByEmailAsync("existing@example.com").Returns(new User { Id = "1", Email = "existing@example.com" });
+        _unitOfWorkMock.Users.Returns(userRepository);
+
+        // Act
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _authService.RegisterAsync(new RegisterRequestDto
+        {
+            Name = "John Doe",
+            Email = "existing@example.com",
+            Password = "Password123",
+        }));
+
+        // Assert
+        await _userTokenServiceMock.DidNotReceiveWithAnyArgs().IssueAsync(default!, default, default!, default);
+        await _emailOutboxServiceMock.DidNotReceiveWithAnyArgs().EnqueueAsync(default, default, default!, default!);
+    }
+
+    private IUserRepository SetupRegistration(string email)
+    {
+        var userRepository = Substitute.For<IUserRepository>();
+        userRepository.GetByEmailAsync(email).Returns((User?)null);
+        userRepository.AddAsync(Arg.Any<User>()).Returns(x => x.Arg<User>());
+        _unitOfWorkMock.Users.Returns(userRepository);
+        _subscriptionServiceMock.InitializeFreeAsync(Arg.Any<string>()).Returns(new SubscriptionResponseDto());
+        return userRepository;
     }
 
     [Fact]

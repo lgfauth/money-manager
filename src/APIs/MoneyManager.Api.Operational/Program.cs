@@ -9,6 +9,7 @@ using Microsoft.IdentityModel.Tokens;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Services.Assistant;
 using MoneyManager.Application.Services.Assistant.Tools;
+using MoneyManager.Application.Services.Email;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Configuration;
@@ -55,6 +56,24 @@ builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IRecurringTransactionService, RecurringTransactionService>();
 builder.Services.AddScoped<IUserSettingsService, UserSettingsService>();
 builder.Services.AddScoped<IUserProfileService, UserProfileService>();
+
+// Confirmação de e-mail (especificação 013): a API só grava na fila (email_outbox); quem envia é o
+// Worker. Da seção "Email" a API usa só a URL do Web, para montar os links.
+var emailOptions = builder.Configuration.GetSection(EmailOptions.SectionName).Get<EmailOptions>() ?? new EmailOptions();
+if (!Uri.TryCreate(emailOptions.WebBaseUrl, UriKind.Absolute, out var webBaseUri)
+    || (webBaseUri.Scheme != Uri.UriSchemeHttp && webBaseUri.Scheme != Uri.UriSchemeHttps))
+    throw new InvalidOperationException("Email:WebBaseUrl deve ser uma URL http(s) absoluta (variável Email__WebBaseUrl).");
+builder.Services.AddSingleton(emailOptions);
+builder.Services.AddScoped<IEmailOutboxService, EmailOutboxService>();
+builder.Services.AddScoped<IUserTokenService, UserTokenService>();
+// Bloqueio de quem passou do prazo sem confirmar o e-mail: desligado por padrão
+// (EmailConfirmation__EnforceAfterDeadline); só ligar com o envio pelo domínio funcionando
+builder.Services.AddSingleton(
+    builder.Configuration.GetSection(EmailConfirmationEnforcementOptions.SectionName).Get<EmailConfirmationEnforcementOptions>()
+    ?? new EmailConfirmationEnforcementOptions());
+builder.Services.AddScoped<IEmailConfirmationEnforcementService, EmailConfirmationEnforcementService>();
+builder.Services.AddScoped<IEmailConfirmationService, EmailConfirmationService>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddScoped<IOnboardingService, OnboardingService>();
 builder.Services.AddScoped<IAccountDeletionService, AccountDeletionService>();
 builder.Services.AddScoped<IUserReportService, UserReportService>();
@@ -392,6 +411,8 @@ else
 
 // Rate limiter depois da autenticação: a política do assistente particiona pelo usuário do JWT
 app.UseAuthentication();
+// Depois da autenticação (precisa do usuário) e antes do rate limit (requisição bloqueada não consome cota)
+app.UseMiddleware<EmailConfirmationEnforcementMiddleware>();
 app.UseRateLimiter();
 app.UseAuthorization();
 

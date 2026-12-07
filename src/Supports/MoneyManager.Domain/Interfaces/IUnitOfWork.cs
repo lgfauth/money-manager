@@ -30,5 +30,8 @@ public interface IUnitOfWork : IDisposable
     IAssistantSettingsRepository AssistantSettings { get; }
     IAssistantPendingActionRepository AssistantPendingActions { get; }
     IUserPresenceRepository UserPresences { get; }
+    IEmailOutboxRepository EmailOutbox { get; }
+    IEmailTemplateRepository EmailTemplates { get; }
+    IUserTokenRepository UserTokens { get; }
     Task<int> SaveChangesAsync();
 }

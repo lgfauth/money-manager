@@ -64,6 +64,11 @@ public static class ServiceCollectionExtensions
             .Bind(configuration.GetSection(StatementImportOptions.SectionName))
             .ValidateOnStart();
 
+        services
+            .AddOptions<EmailOutboxOptions>()
+            .Bind(configuration.GetSection(EmailOutboxOptions.SectionName))
+            .ValidateOnStart();
+
         services.AddSingleton<ITimeProvider>(sp => new SystemTimeProvider(TimeProvider.System));
         services.AddProcessLogger();
 
@@ -77,6 +82,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<InvoiceImportProcessor>();
         services.AddScoped<StatementImportProcessor>();
         services.AddScoped<AssistantRetentionProcessor>();
+        services.AddScoped<EmailOutboxProcessor>();
 
         services.AddHostedService<ScheduledTransactionWorker>();
         services.AddHostedService<CreditCardInvoiceWorker>();
@@ -86,6 +92,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<InvoiceImportWorker>();
         services.AddHostedService<StatementImportWorker>();
         services.AddHostedService<AssistantRetentionWorker>();
+        services.AddHostedService<EmailOutboxWorker>();
 
         return services;
     }

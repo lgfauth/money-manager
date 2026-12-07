@@ -12,10 +12,7 @@ public class ChangePasswordRequestValidator : AbstractValidator<ChangePasswordRe
 
         RuleFor(x => x.NewPassword)
             .NotEmpty().WithMessage("Nova senha obrigatória")
-            .MinimumLength(12).WithMessage("A senha deve ter pelo menos 12 caracteres")
-            .Matches("[A-Z]").WithMessage("A senha deve ter pelo menos uma letra maiúscula")
-            .Matches("[0-9]").WithMessage("A senha deve ter pelo menos um número")
-            .Matches("[^a-zA-Z0-9]").WithMessage("A senha deve ter pelo menos um caractere especial")
+            .MustBeStrongPassword()
             .NotEqual(x => x.CurrentPassword).WithMessage("A nova senha deve ser diferente da senha atual");
 
         RuleFor(x => x.ConfirmPassword)

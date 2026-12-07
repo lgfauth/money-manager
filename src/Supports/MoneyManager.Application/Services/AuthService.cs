@@ -23,17 +23,20 @@ public class AuthService : IAuthService
     private readonly ITokenService _tokenService;
     private readonly ISubscriptionService _subscriptionService;
     private readonly IProcessLogger _processLogger;
+    private readonly IEmailConfirmationService _emailConfirmationService;
 
     public AuthService(
         IUnitOfWork unitOfWork,
         ITokenService tokenService,
         ISubscriptionService subscriptionService,
-        IProcessLogger processLogger)
+        IProcessLogger processLogger,
+        IEmailConfirmationService emailConfirmationService)
     {
         _unitOfWork = unitOfWork;
         _tokenService = tokenService;
         _subscriptionService = subscriptionService;
         _processLogger = processLogger;
+        _emailConfirmationService = emailConfirmationService;
     }
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterRequestDto request)
@@ -57,11 +60,17 @@ public class AuthService : IAuthService
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
         };
 
+        // Usuário novo tem 7 dias de uso antes de precisar confirmar o e-mail
+        _emailConfirmationService.StartConfirmationPeriod(user);
+
         await _unitOfWork.Users.AddAsync(user);
         await _unitOfWork.SaveChangesAsync();
 
         // Novo usuário inicia sempre no plano free; premium só por ajuste explícito.
         await _subscriptionService.InitializeFreeAsync(user.Id);
+
+        // Falha ao enfileirar não impede o cadastro: o usuário pode pedir o reenvio
+        await _emailConfirmationService.QueueForRegistrationAsync(user);
 
         _processLogger.AddStep("Usuário registrado com sucesso", new Dictionary<string, object?>
         {

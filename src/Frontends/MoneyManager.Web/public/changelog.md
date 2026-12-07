@@ -1,6 +1,19 @@
-# Versão 1.6.1-beta
+# Versão 1.7.0-beta
 
 *Lançamento: 7 de dezembro de 2026*
+
+---
+
+## ✨ Novidades
+
+### ✉️ Confirmação de e-mail
+Ao criar sua conta, enviamos um link para confirmar o seu e-mail. Enquanto ele não for confirmado, um aviso no topo das páginas mostra o endereço, quantos dias faltam para confirmar e o botão **Reenviar e-mail**, caso a mensagem não tenha chegado. O link funciona mesmo sem estar logado e, ao abri-lo, o aviso some na hora. Quem já tinha conta também vê o aviso, sem prazo, e recebe o link pelo botão **Enviar link**. Ao trocar o e-mail no **Perfil**, enviamos um novo link para o endereço novo e um aviso para o antigo.
+
+### 📬 Confirmação do e-mail obrigatória após 7 dias
+Quem cria a conta tem 7 dias para confirmar o e-mail. Passado esse prazo sem confirmar, o MoneyManager mostra a tela **Confirme seu e-mail** até a confirmação, com os botões **Reenviar e-mail**, **Já confirmei**, **Corrigir e-mail** (para quem digitou o endereço errado, que ganha mais 7 dias) e **Sair**. Seus dados continuam guardados e, assim que o e-mail é confirmado — neste aparelho ou em outro —, tudo volta ao normal sem precisar entrar de novo. Quem já tinha conta antes da confirmação de e-mail não é bloqueado.
+
+### 🔑 Recuperar a senha pelo e-mail
+Esqueceu a senha? Na tela de entrada, clique em **Esqueci minha senha** e informe o seu e-mail: enviamos um link, válido por 1 hora, para você criar uma nova senha sozinho. Depois de salvar, é só entrar com a senha nova. Por segurança, os outros aparelhos conectados à sua conta precisam entrar de novo, e você recebe um e-mail avisando que a senha foi alterada.
 
 ---
 

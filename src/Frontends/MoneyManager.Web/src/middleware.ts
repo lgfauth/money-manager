@@ -8,6 +8,16 @@ const PUBLIC_PATHS = [
   "/forgot-password",
   "/reset-password",
   "/account-deleted",
+  "/confirm-email",
+];
+
+// Rotas públicas que também abrem com sessão (as demais levam o usuário logado ao início).
+// A recuperação de senha continua possível com uma sessão aberta no navegador.
+const PUBLIC_PATHS_WITH_SESSION = [
+  "/account-deleted",
+  "/confirm-email",
+  "/forgot-password",
+  "/reset-password",
 ];
 
 export function middleware(request: NextRequest) {
@@ -55,7 +65,8 @@ export function middleware(request: NextRequest) {
   }
 
   // Redireciona para dashboard se já autenticado tentando acessar rota pública
-  if (isPublicPath && hasToken && pathname !== "/account-deleted") {
+  const isOpenWithSession = PUBLIC_PATHS_WITH_SESSION.some((p) => pathname.startsWith(p));
+  if (isPublicPath && hasToken && !isOpenWithSession) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 

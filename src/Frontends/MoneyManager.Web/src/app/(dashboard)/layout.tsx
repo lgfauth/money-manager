@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAcceptTerms, useProfile, useRefreshProfile } from "@/hooks/use-profile";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
+import { EmailConfirmationBanner } from "@/components/layout/email-confirmation-banner";
+import { EmailConfirmationRequired } from "@/components/layout/email-confirmation-required";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { TermsConsentModal } from "@/components/lgpd/terms-consent-modal";
 import { WhatsNewModal } from "@/components/layout/whats-new-modal";
@@ -28,7 +31,9 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { isAuthenticated, isHydrated } = useAuthStore();
+  const { isAuthenticated, isHydrated, emailConfirmationRequired } = useAuthStore();
+  const queryClient = useQueryClient();
+  const wasBlockedRef = useRef(false);
   const profile = useProfile({ enabled: isHydrated && isAuthenticated });
   const refreshUser = useRefreshProfile();
   const acceptTerms = useAcceptTerms();
@@ -47,6 +52,14 @@ export default function DashboardLayout({
   const handleReceiptResult = useCallback((r: ReceiptAnalysisResult) => {
     setReceiptResult(r);
   }, []);
+
+  // Saiu do bloqueio (confirmou ou corrigiu o e-mail): busca de novo o que a API tinha recusado
+  useEffect(() => {
+    if (wasBlockedRef.current && !emailConfirmationRequired) {
+      void queryClient.invalidateQueries();
+    }
+    wasBlockedRef.current = emailConfirmationRequired;
+  }, [emailConfirmationRequired, queryClient]);
 
   useEffect(() => {
     if (isHydrated && !isAuthenticated) {
@@ -75,11 +88,18 @@ export default function DashboardLayout({
     );
   }
 
+  // Bloqueado por e-mail não confirmado no prazo: só a tela de confirmação (as demais chamadas
+  // da API seriam recusadas, inclusive o aceite de termos e os acompanhamentos de importação)
+  if (emailConfirmationRequired) {
+    return <EmailConfirmationRequired />;
+  }
+
   return (
     <div className="flex h-screen">
       <Sidebar />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Header />
+        <EmailConfirmationBanner />
         <main className="flex-1 overflow-auto p-4 pb-36 md:p-6 md:pb-6">
           {children}
         </main>

@@ -6,6 +6,7 @@ using MoneyManager.Application.Services;
 using FluentValidation;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Presentation.Extensions;
+using MoneyManager.Presentation.Middlewares;
 
 namespace MoneyManager.Presentation.Controllers;
 
@@ -16,6 +17,11 @@ public class AuthController : ControllerBase
     private readonly IAuthService _authService;
     private readonly IValidator<RegisterRequestDto> _registerValidator;
     private readonly IValidator<LoginRequestDto> _loginValidator;
+    private readonly IValidator<ConfirmEmailRequestDto> _confirmEmailValidator;
+    private readonly IEmailConfirmationService _emailConfirmationService;
+    private readonly IValidator<ForgotPasswordRequestDto> _forgotPasswordValidator;
+    private readonly IValidator<ResetPasswordRequestDto> _resetPasswordValidator;
+    private readonly IPasswordResetService _passwordResetService;
     private readonly ITokenBlacklistService _blacklist;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IUserPresenceService _presenceService;
@@ -25,6 +31,11 @@ public class AuthController : ControllerBase
         IAuthService authService,
         IValidator<RegisterRequestDto> registerValidator,
         IValidator<LoginRequestDto> loginValidator,
+        IValidator<ConfirmEmailRequestDto> confirmEmailValidator,
+        IEmailConfirmationService emailConfirmationService,
+        IValidator<ForgotPasswordRequestDto> forgotPasswordValidator,
+        IValidator<ResetPasswordRequestDto> resetPasswordValidator,
+        IPasswordResetService passwordResetService,
         ITokenBlacklistService blacklist,
         IUnitOfWork unitOfWork,
         IUserPresenceService presenceService,
@@ -33,6 +44,11 @@ public class AuthController : ControllerBase
         _authService = authService;
         _registerValidator = registerValidator;
         _loginValidator = loginValidator;
+        _confirmEmailValidator = confirmEmailValidator;
+        _emailConfirmationService = emailConfirmationService;
+        _forgotPasswordValidator = forgotPasswordValidator;
+        _resetPasswordValidator = resetPasswordValidator;
+        _passwordResetService = passwordResetService;
         _blacklist = blacklist;
         _unitOfWork = unitOfWork;
         _presenceService = presenceService;
@@ -95,6 +111,7 @@ public class AuthController : ControllerBase
 
     // Sem o rate limit "auth": o Web renova a sessão durante o uso, e o token é de uso único (rotação)
     [HttpPost("refresh")]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> Refresh()
     {
         var refreshToken = Request.Cookies["mm_refresh_token"];
@@ -121,6 +138,7 @@ public class AuthController : ControllerBase
 
     [HttpGet("me")]
     [Authorize]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> Me()
     {
         var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
@@ -128,17 +146,95 @@ public class AuthController : ControllerBase
         var email = User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
 
         var bankMcpKeyExpired = false;
+        var emailConfirmed = false;
+        DateTime? emailConfirmationDeadline = null;
         if (!string.IsNullOrEmpty(userId))
         {
             var user = await _unitOfWork.Users.GetByIdAsync(userId);
             bankMcpKeyExpired = user?.BankMcpKeyExpiredAt.HasValue == true;
+            emailConfirmed = user?.EmailConfirmedAt.HasValue == true;
+            emailConfirmationDeadline = user?.EmailConfirmationDeadline;
+
+            // E-mail atual do cadastro: o do token fica desatualizado depois de uma troca de e-mail
+            if (!string.IsNullOrEmpty(user?.Email))
+                email = user.Email;
         }
 
-        return Ok(new { Id = userId, Name = name, Email = email, BankMcpKeyExpired = bankMcpKeyExpired });
+        return Ok(new
+        {
+            Id = userId,
+            Name = name,
+            Email = email,
+            BankMcpKeyExpired = bankMcpKeyExpired,
+            EmailConfirmed = emailConfirmed,
+            // Vazio para usuários cadastrados antes da confirmação de e-mail (sem prazo)
+            EmailConfirmationDeadline = emailConfirmationDeadline,
+        });
+    }
+
+    // Confirmação pelo link do e-mail: funciona sem sessão. Erros (token inválido, vencido, usado ou
+    // de outro endereço) saem pelo ExceptionHandlingMiddleware com o código no corpo.
+    [HttpPost("confirm-email")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [AllowUnconfirmedEmail]
+    public async Task<IActionResult> ConfirmEmail([FromBody] ConfirmEmailRequestDto request)
+    {
+        var validation = await _confirmEmailValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return this.ApiValidationError(validation.Errors);
+
+        var result = await _emailConfirmationService.ConfirmAsync(request.Token);
+        return Ok(result);
+    }
+
+    // Reenvio da confirmação: limite de 1 a cada 3 minutos e 5 por dia (429 com o tempo de espera)
+    [HttpPost("resend-confirmation")]
+    [Authorize]
+    [AllowUnconfirmedEmail]
+    public async Task<IActionResult> ResendConfirmation()
+    {
+        var userId = HttpContext.GetUserId();
+        if (string.IsNullOrEmpty(userId))
+            return this.ApiUnauthorized();
+
+        var result = await _emailConfirmationService.ResendAsync(userId);
+        return Ok(result);
+    }
+
+    // "Esqueci minha senha": resposta e tempo iguais exista a conta ou não (sem enumeração de e-mails);
+    // o limite de envios por conta também não é revelado aqui
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequestDto request)
+    {
+        var validation = await _forgotPasswordValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return this.ApiValidationError(validation.Errors);
+
+        var result = await _passwordResetService.RequestAsync(request.Email);
+        return Ok(result);
+    }
+
+    // Nova senha pelo link do e-mail, sem sessão. Erros do token saem pelo ExceptionHandlingMiddleware
+    // com o código no corpo, como na confirmação de e-mail.
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequestDto request)
+    {
+        var validation = await _resetPasswordValidator.ValidateAsync(request);
+        if (!validation.IsValid)
+            return this.ApiValidationError(validation.Errors);
+
+        await _passwordResetService.ResetAsync(request.Token, request.NewPassword);
+        return NoContent();
     }
 
     [HttpPost("logout")]
     [Authorize]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> Logout()
     {
         // Limpa o refresh token para que a sessão não seja renovada depois do logout. Uma falha

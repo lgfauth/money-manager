@@ -1,6 +1,13 @@
 "use client";
 
 import { clearAdminToken, getAdminToken } from "@/lib/admin-auth";
+import type {
+  EmailTemplateDto,
+  EmailTemplatePreviewDto,
+  EmailTemplateSendTestResponseDto,
+  EmailTemplateSummaryDto,
+  EmailTemplateUpdateRequestDto,
+} from "@/types/email-template";
 import type { AdminUserSubscriptionDto } from "@/types/subscription";
 import type { UserActivityFilters, UserActivityListResponseDto } from "@/types/user-activity";
 
@@ -509,6 +516,36 @@ export async function getUserActivity(
   const search = filters.search?.trim();
   if (search) params.set("search", search);
   return request<UserActivityListResponseDto>(`/api/admin/user-activity?${params.toString()}`);
+}
+
+// ── Templates de e-mail ───────────────────────────────────────────────────────
+
+function emailTemplatePath(type: string): string {
+  return `/api/admin/email-templates/${encodeURIComponent(type)}`;
+}
+
+// Um item por tipo de e-mail, com o template salvo ou o padrão (qualquer papel).
+export async function getEmailTemplates(): Promise<EmailTemplateSummaryDto[]> {
+  return request<EmailTemplateSummaryDto[]>("/api/admin/email-templates");
+}
+
+export async function getEmailTemplate(type: string): Promise<EmailTemplateDto> {
+  return request<EmailTemplateDto>(emailTemplatePath(type));
+}
+
+// Monta o e-mail com o texto enviado, sem salvar, e os dados de exemplo (qualquer papel; 400 se inválido).
+export async function previewEmailTemplate(type: string, body: EmailTemplateUpdateRequestDto): Promise<EmailTemplatePreviewDto> {
+  return postJson<EmailTemplatePreviewDto, EmailTemplateUpdateRequestDto>(`${emailTemplatePath(type)}/preview`, body);
+}
+
+// Somente Admin (403 para os demais papéis); o próximo e-mail enviado pelo Worker usa o texto novo.
+export async function updateEmailTemplate(type: string, body: EmailTemplateUpdateRequestDto): Promise<EmailTemplateDto> {
+  return putJson<EmailTemplateDto, EmailTemplateUpdateRequestDto>(emailTemplatePath(type), body);
+}
+
+// Grava na fila um e-mail de teste com o template salvo e os dados de exemplo (somente Admin).
+export async function sendEmailTemplateTest(type: string, toEmail: string): Promise<EmailTemplateSendTestResponseDto> {
+  return postJson<EmailTemplateSendTestResponseDto, { toEmail: string }>(`${emailTemplatePath(type)}/send-test`, { toEmail });
 }
 
 // ── Assistente financeiro ─────────────────────────────────────────────────────

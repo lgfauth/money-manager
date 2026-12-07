@@ -57,6 +57,9 @@ public class ExceptionHandlingMiddleware
         AssistantQuotaExceededException => StatusCodes.Status429TooManyRequests,
         AssistantQuestionInProgressException => StatusCodes.Status409Conflict,
         AssistantActionConflictException => StatusCodes.Status409Conflict,
+        // Links com token (confirmação de e-mail): o código no corpo diz o motivo
+        UserTokenException => StatusCodes.Status400BadRequest,
+        EmailSendLimitException => StatusCodes.Status429TooManyRequests,
         _ => StatusCodes.Status500InternalServerError
     };
 
@@ -70,13 +73,24 @@ public class ExceptionHandlingMiddleware
             ? exception.InnerException?.Message
             : null;
 
-        var response = ApiErrorResponseFactory.Create(
+        var (code, retryAfterSeconds) = exception switch
+        {
+            UserTokenException tokenException => (tokenException.Code, (int?)null),
+            EmailSendLimitException limitException => (EmailSendLimitException.ErrorCode, limitException.RetryAfterSeconds),
+            _ => ((string?)null, (int?)null),
+        };
+
+        var response = ApiErrorResponseFactory.CreateWithCode(
             context,
             statusCode,
             exception.Message,
-            details: details);
+            code,
+            retryAfterSeconds,
+            details);
 
         context.Response.StatusCode = statusCode;
+        if (retryAfterSeconds.HasValue)
+            context.Response.Headers.RetryAfter = retryAfterSeconds.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         return context.Response.WriteAsJsonAsync(response);
     }

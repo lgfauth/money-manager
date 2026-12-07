@@ -91,7 +91,7 @@ URLs por cenário:
 | `operational` / `full` | http://localhost:5000 | http://localhost:3000 |
 | `all` | ambas acima | ambos acima |
 
-> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados, a importação de fatura e a importação de extrato em PDF, imagens ou planilha.
+> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados, a importação de fatura, a importação de extrato em PDF, imagens ou planilha e a fila de e-mails.
 
 ### Opção 2: Executar por processo
 
@@ -199,6 +199,8 @@ Pontos de atenção:
 - **CORS:** a API não sobe sem origens permitidas. Configure `AllowedOrigins` ou a variável `ALLOWED_ORIGIN` (aceita várias, separadas por vírgula), ex.: `http://localhost:3000`.
 - **`Encryption:Key`** precisa ser idêntica na API e no Worker (descriptografa as API keys do Banco MCP).
 - **Frontend Web:** `NEXT_PUBLIC_API_URL` (veja `src/Frontends/MoneyManager.Web/.env.example`).
+- **E-mail (API Operacional):** o cadastro, a troca de e-mail e o reenvio gravam a confirmação na fila (`email_outbox`) com o link `{Email:WebBaseUrl}/confirm-email?token=…` (`http://localhost:3000` no `appsettings.json` da API). Para testar a confirmação sem o Web, leia o link no campo `placeholders.link` do item ainda pendente (o Worker apaga esse campo ao enviar) e chame `POST /api/auth/confirm-email` com o token. O pedido de recuperação de senha grava da mesma forma o link `{Email:WebBaseUrl}/reset-password?token=…` (item `PasswordReset`), usado em `POST /api/auth/reset-password`.
+- **E-mail (Worker):** localmente o envio usa o provedor `Log` (seção `Email` do `appsettings*.json` do Worker): nenhum e-mail sai e o log do Worker mostra só o tipo, o ID do item da fila (`email_outbox`) e o ID do usuário. Para testar o envio real, use `Email__Provider=Resend` e `Email__ResendApiKey=<chave>` como variáveis de ambiente do Worker (a chave nunca vai para o `appsettings`); com `Resend` e sem chave o Worker não sobe. O processamento da fila tem opções na seção `EmailOutbox` (intervalo, tentativas, item preso e itens por ciclo).
 
 > **⚠️ IMPORTANTE:** nunca use os placeholders em produção — defina segredos reais via variáveis de ambiente.
 
@@ -211,8 +213,23 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `POST /api/auth/register` - Registrar novo usuário
 - `POST /api/auth/login` - Login (token JWT em cookie httpOnly)
 - `POST /api/auth/refresh` - Renovar a sessão pelo cookie `mm_refresh_token` (rotaciona os cookies e devolve o novo access token também no corpo, em `token`; registra o acesso na presença). `401` sem cookie ou com token inválido, expirado, de usuário excluído ou anterior ao logout
-- `GET /api/auth/me` - Usuário autenticado
+- `GET /api/auth/me` - Usuário autenticado, com `emailConfirmed`, `emailConfirmationDeadline` (vazio para usuários anteriores à confirmação de e-mail) e o `email` atual do cadastro
+- `POST /api/auth/confirm-email` - Confirma o e-mail pelo `{ token }` do link, sem sessão (rate limit `auth`). `200` com `status` `Confirmed` ou `AlreadyConfirmed`; `400` com `code` `token_invalid`, `token_expired`, `token_used` ou `token_email_mismatch`
+- `POST /api/auth/resend-confirmation` - Reenvia a confirmação de e-mail (autenticado; invalida os links anteriores). `200` com `status` `Sent` ou `AlreadyConfirmed`; `429` com `code` `email_send_limit` e `retryAfterSeconds` antes de 3 minutos do último envio ou depois de 5 em 24 horas
+- `POST /api/auth/forgot-password` - Pede o link de recuperação de senha pelo `{ email }`, sem sessão (rate limit `auth`). Sempre `200` com a mesma `message` e depois de pelo menos 600 ms, exista a conta ou não; só a conta existente recebe o link de 1 hora (o limite de 1 a cada 3 minutos e 5 em 24 horas não é revelado)
+- `POST /api/auth/reset-password` - Define a nova senha pelo `{ token, newPassword }` do link, sem sessão (rate limit `auth`). `204`; encerra as sessões renováveis, confirma o e-mail e enfileira o aviso de senha alterada. `400` com as mensagens das regras de senha, ou com `code` `token_invalid`, `token_expired`, `token_used` ou `token_email_mismatch`
 - `POST /api/auth/logout` - Logout (revoga o access token, invalida o refresh token e remove os cookies)
+
+**E-mail não confirmado no prazo:** com `EmailConfirmation:EnforceAfterDeadline` ligado (padrão
+`false`), quem passou do prazo de 7 dias sem confirmar o e-mail recebe `403` com `code`
+`email_not_confirmed` em todos os endpoints autenticados, exceto `GET /api/auth/me`,
+`POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/resend-confirmation`,
+`POST /api/auth/confirm-email`, `GET /api/profile`, `POST /api/profile/update-email`,
+`GET /api/accountdeletion/data-count` e `POST /api/accountdeletion/delete-account`. Confirmar o
+e-mail, trocá-lo (novo prazo) ou redefinir a senha libera na próxima requisição. Para testar
+localmente, suba a API com `EmailConfirmation__EnforceAfterDeadline=true` e vença o prazo no banco:
+`db.users.updateOne({ email: "..." }, { $set: { emailConfirmationDeadline: new Date(Date.now() - 60000) } })`
+(antes da primeira requisição do usuário, ou espere 1 minuto: a situação fica em cache por 60 s).
 
 ### Categorias, Contas e Transações
 
@@ -271,6 +288,16 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 ### Backoffice — Uso dos usuários (API de Backoffice, porta 5243)
 
 - `GET /api/admin/user-activity?range&search&page&pageSize` - Uso dos usuários não excluídos, paginado no servidor (qualquer papel): nome, e-mail, cadastro, plano, contadores de login e de dias com acesso, último login, último acesso, plataforma e dias sem acesso. `range` `all` (padrão), `last30`, `30to45`, `45to60`, `over60` ou `noRecord`; `search` por parte do nome ou do e-mail (até 100 caracteres); `pageSize` de 1 a 100. Ordem: mais tempo sem acesso primeiro, sem registro no fim. Traz `summary` (total, acessos em 7 e 30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro; considera a busca, não a faixa) e `noRecordSince` (data do registro de presença mais antigo). `400` para faixa, página ou tamanho inválidos
+
+### Backoffice — Templates de e-mail (API de Backoffice, porta 5243)
+
+O `{type}` é o nome do tipo: `EmailConfirmation`, `PasswordReset`, `PasswordChanged` ou `EmailChangedNotice` (outro valor → `404`). Na subida, a API cria em `email_templates` os templates padrão que faltarem, sem alterar os existentes.
+
+- `GET /api/admin/email-templates` - Um item por tipo: nome, assunto, se é o padrão, última alteração e placeholders permitidos e obrigatórios (qualquer papel)
+- `GET /api/admin/email-templates/{type}` - Os mesmos dados mais o corpo em Markdown (qualquer papel)
+- `POST /api/admin/email-templates/{type}/preview` - Monta o e-mail com o `subject` e o `markdown` enviados, sem gravar, e os dados de exemplo: assunto, HTML completo (com cabeçalho e rodapé) e texto (qualquer papel; `400` como no `PUT`)
+- `PUT /api/admin/email-templates/{type}` - Grava `{ "subject": "...", "markdown": "..." }`; o próximo e-mail do tipo enviado pelo Worker já usa o texto novo (somente Admin, com auditoria). `400` para assunto ou corpo vazios ou longos demais, placeholder desconhecido ou incompleto, ou obrigatório (`{{link}}` na confirmação e na recuperação) ausente do corpo
+- `POST /api/admin/email-templates/{type}/send-test` - Grava na fila um e-mail do tipo, com o template gravado e os dados de exemplo, para `{ "toEmail": "..." }` (somente Admin, com auditoria e endereço mascarado; `400` para endereço inválido ou mais de um). Com o provedor `Log`, o Worker só registra o envio no log
 
 ### Backoffice — Assistente (API de Backoffice, porta 5243)
 

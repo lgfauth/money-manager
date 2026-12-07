@@ -13,6 +13,7 @@ export default function SecureLayout({ children }: { children: React.ReactNode }
           <Link href="/financial-maintenance">Manutencao Financeira</Link>
           <Link href="/audit">Auditoria</Link>
           <Link href="/documents">Documentos Legais</Link>
+          <Link href="/email-templates">E-mails</Link>
           <Link href="/subscriptions">Premium</Link>
           <Link href="/user-activity">Uso dos Usuários</Link>
           <Link href="/assistant">Assistente</Link>

@@ -34,6 +34,9 @@ public class UnitOfWork : IUnitOfWork
     private IAssistantSettingsRepository? _assistantSettingsRepository;
     private IAssistantPendingActionRepository? _assistantPendingActionRepository;
     private IUserPresenceRepository? _userPresenceRepository;
+    private IEmailOutboxRepository? _emailOutboxRepository;
+    private IEmailTemplateRepository? _emailTemplateRepository;
+    private IUserTokenRepository? _userTokenRepository;
 
     public UnitOfWork(MongoContext context)
     {
@@ -66,6 +69,9 @@ public class UnitOfWork : IUnitOfWork
     public IAssistantSettingsRepository AssistantSettings => _assistantSettingsRepository ??= new AssistantSettingsRepository(_context);
     public IAssistantPendingActionRepository AssistantPendingActions => _assistantPendingActionRepository ??= new AssistantPendingActionRepository(_context);
     public IUserPresenceRepository UserPresences => _userPresenceRepository ??= new UserPresenceRepository(_context);
+    public IEmailOutboxRepository EmailOutbox => _emailOutboxRepository ??= new EmailOutboxRepository(_context);
+    public IEmailTemplateRepository EmailTemplates => _emailTemplateRepository ??= new EmailTemplateRepository(_context);
+    public IUserTokenRepository UserTokens => _userTokenRepository ??= new UserTokenRepository(_context);
 
     public async Task<int> SaveChangesAsync()
     {

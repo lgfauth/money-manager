@@ -408,6 +408,33 @@ public class MongoContext
         await userPresencesCollection.Indexes.CreateOneAsync(BuildUserPresenceUserIdIndex());
         await userPresencesCollection.Indexes.CreateOneAsync(BuildUserPresenceLastAccessIndex());
 
+        // Fila de e-mails (especificação 013)
+        if (!collectionNames.Contains(EmailOutboxRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(EmailOutboxRepository.CollectionName);
+        }
+        var emailOutboxCollection = _database.GetCollection<EmailOutboxItem>(EmailOutboxRepository.CollectionName);
+        await emailOutboxCollection.Indexes.CreateOneAsync(BuildEmailOutboxTtlIndex());
+        await emailOutboxCollection.Indexes.CreateOneAsync(BuildEmailOutboxClaimIndex());
+        await emailOutboxCollection.Indexes.CreateOneAsync(BuildEmailOutboxUserTypeIndex());
+
+        // Templates de e-mail (especificação 013): um documento por tipo, com o tipo no _id, que já
+        // garante a unicidade sem índice próprio. Os padrões são criados pela API Backoffice.
+        if (!collectionNames.Contains(EmailTemplateRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(EmailTemplateRepository.CollectionName);
+        }
+
+        // Tokens de uso único enviados por e-mail (especificação 013): só o hash fica no banco
+        if (!collectionNames.Contains(UserTokenRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(UserTokenRepository.CollectionName);
+        }
+        var userTokensCollection = _database.GetCollection<UserToken>(UserTokenRepository.CollectionName);
+        await userTokensCollection.Indexes.CreateOneAsync(BuildUserTokenTtlIndex());
+        await userTokensCollection.Indexes.CreateOneAsync(BuildUserTokenHashIndex());
+        await userTokensCollection.Indexes.CreateOneAsync(BuildUserTokenUserPurposeIndex());
+
         await CreateAssistantCollectionsAndIndexesAsync(collectionNames);
     }
 
@@ -444,6 +471,64 @@ public class MongoContext
     /// <summary>Índice sobre <c>lastAccessAt</c>, para ordenar e filtrar por tempo sem acesso.</summary>
     public static CreateIndexModel<UserPresence> BuildUserPresenceLastAccessIndex() =>
         new(Builders<UserPresence>.IndexKeys.Ascending(p => p.LastAccessAt));
+
+    /// <summary>Prazo de permanência dos itens da fila de e-mails, contado da criação.</summary>
+    public static readonly TimeSpan EmailOutboxTtl = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// Índice TTL da fila de e-mails: o MongoDB apaga sozinho cada item <see cref="EmailOutboxTtl"/>
+    /// após a criação, enviado ou não.
+    /// </summary>
+    public static CreateIndexModel<EmailOutboxItem> BuildEmailOutboxTtlIndex() =>
+        new(
+            Builders<EmailOutboxItem>.IndexKeys.Ascending(i => i.CreatedAt),
+            new CreateIndexOptions { Name = "createdAt_ttl", ExpireAfter = EmailOutboxTtl });
+
+    /// <summary>Reserva do próximo item pelo Worker: situação e próxima tentativa.</summary>
+    public static CreateIndexModel<EmailOutboxItem> BuildEmailOutboxClaimIndex() =>
+        new(Builders<EmailOutboxItem>.IndexKeys
+            .Ascending(i => i.Status)
+            .Ascending(i => i.NextAttemptAt));
+
+    /// <summary>Limites de reenvio (e-mails de um tipo por usuário desde uma data) e exclusão LGPD.</summary>
+    public static CreateIndexModel<EmailOutboxItem> BuildEmailOutboxUserTypeIndex() =>
+        new(Builders<EmailOutboxItem>.IndexKeys
+            .Ascending(i => i.UserId)
+            .Ascending(i => i.Type)
+            .Descending(i => i.CreatedAt));
+
+    /// <summary>
+    /// Tempo que um token vencido continua no banco antes de o MongoDB removê-lo, para o link vencido
+    /// ainda ser reconhecido como vencido (e não como inválido).
+    /// </summary>
+    public static readonly TimeSpan UserTokenRetentionAfterExpiry = TimeSpan.FromDays(7);
+
+    /// <summary>Nome do índice TTL dos tokens.</summary>
+    public const string UserTokenTtlIndexName = "expiresAt_ttl";
+
+    /// <summary>Nome do índice único do hash dos tokens.</summary>
+    public const string UserTokenHashIndexName = "tokenHash_unique";
+
+    /// <summary>
+    /// Índice TTL dos tokens: o MongoDB apaga cada token <see cref="UserTokenRetentionAfterExpiry"/>
+    /// depois de <c>expiresAt</c>, usado ou não.
+    /// </summary>
+    public static CreateIndexModel<UserToken> BuildUserTokenTtlIndex() =>
+        new(
+            Builders<UserToken>.IndexKeys.Ascending(t => t.ExpiresAt),
+            new CreateIndexOptions { Name = UserTokenTtlIndexName, ExpireAfter = UserTokenRetentionAfterExpiry });
+
+    /// <summary>Busca do token pelo hash do link; único para que um hash nunca aponte para dois tokens.</summary>
+    public static CreateIndexModel<UserToken> BuildUserTokenHashIndex() =>
+        new(
+            Builders<UserToken>.IndexKeys.Ascending(t => t.TokenHash),
+            new CreateIndexOptions { Name = UserTokenHashIndexName, Unique = true });
+
+    /// <summary>Invalidação dos tokens de um usuário por finalidade e exclusão LGPD.</summary>
+    public static CreateIndexModel<UserToken> BuildUserTokenUserPurposeIndex() =>
+        new(Builders<UserToken>.IndexKeys
+            .Ascending(t => t.UserId)
+            .Ascending(t => t.Purpose));
 
     /// <summary>
     /// Coleções e índices do assistente financeiro (especificação 009). O documento de

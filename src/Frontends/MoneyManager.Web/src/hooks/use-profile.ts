@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import { queryKeys } from "@/lib/query-client";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "sonner";
 import type {
   UserProfileDto,
@@ -58,9 +59,20 @@ export function useUpdateEmail() {
       apiClient.post<UserProfileDto>("/api/profile/update-email", data, {
         keepSessionOnUnauthorized: true,
       }),
-    onSuccess: () => {
+    onSuccess: (_response, variables) => {
+      const newEmail = variables.newEmail.trim();
+      const previousEmail = useAuthStore.getState().user?.email ?? "";
+      // Trocar só maiúsculas/minúsculas mantém o endereço: a API não pede nova confirmação
+      const isSameAddress = previousEmail.toLowerCase() === newEmail.toLowerCase();
+
       qc.invalidateQueries({ queryKey: queryKeys.profile });
-      toast.success("E-mail atualizado com sucesso");
+      // Atualiza o e-mail e o aviso de confirmação do layout
+      void useAuthStore.getState().refreshUser();
+      toast.success(
+        isSameAddress
+          ? "E-mail atualizado com sucesso"
+          : `E-mail atualizado. Enviamos um link de confirmação para ${newEmail}.`
+      );
     },
     onError: (error) =>
       toast.error(getApiErrorMessage(error, "Erro ao atualizar e-mail. Verifique a senha.")),

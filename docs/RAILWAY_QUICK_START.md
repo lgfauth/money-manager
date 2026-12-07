@@ -47,6 +47,17 @@ ASPNETCORE_ENVIRONMENT=Production
 Anthropic__ApiKey=...
 Efi__ClientId=...  Efi__ClientSecret=...  Efi__CertificatePath=...
 
+# Links dos e-mails (confirmação de e-mail): URL pública do Web, sem barra no fim.
+# Padrão em appsettings.Production.json: https://moneymanager.com.br. Precisa ser uma URL http(s)
+# absoluta, senão a API não sobe. A API só grava na fila; quem envia é o Worker.
+Email__WebBaseUrl=https://moneymanager.com.br
+
+# Bloqueio de quem passou do prazo de 7 dias sem confirmar o e-mail (403 email_not_confirmed).
+# Padrão false. Só ligue depois de o domínio estar verificado no Resend e o envio real testado
+# (passo a passo em "Domínio de e-mail no Resend"): ligado sem envio, usuários novos ficam sem
+# como confirmar e são bloqueados.
+EmailConfirmation__EnforceAfterDeadline=false
+
 # Opcionais — normalização das imagens da importação de fatura (padrões abaixo):
 ImageNormalization__MaxLongSide=1568
 ImageNormalization__InitialQuality=85
@@ -264,6 +275,52 @@ StatementImport__FallbackModel=claude-sonnet-5-5  # modelo da leitura de conting
 AssistantRetentionSchedule__RetentionMonths=12  # conversas sem mensagem há mais meses que isso são apagadas (1 a 120; fora da faixa o Worker não sobe)
 AssistantRetentionSchedule__Hour=4              # horário diário da execução (fuso de TimeZoneId)
 ```
+
+**Envio de e-mail (`EmailOutboxWorker`)** — só o Worker envia; a API grava na fila `email_outbox`
+(a API Operacional só precisa de `Email__WebBaseUrl`, para montar os links):
+
+```bash
+Email__Provider=Log                  # Log (padrão: nada é enviado, só registrado no log) ou Resend
+Email__ResendApiKey=<chave do Resend> # só por variável de ambiente; obrigatória com Resend (sem ela o Worker não sobe)
+Email__FromAddress=nao-responder@moneymanager.com.br  # padrão; precisa ser do domínio verificado no Resend
+Email__FromName=MoneyManager         # padrão
+EmailOutbox__PollIntervalSeconds=15  # opcionais, padrões em appsettings.json: intervalo de verificação da fila
+EmailOutbox__MaxAttempts=5           # tentativas em erro temporário do provedor (esperas de 1, 5, 15 e 60 min)
+EmailOutbox__StuckAfterMinutes=10    # item em envio além disso volta para a fila
+EmailOutbox__MaxItemsPerCycle=20     # e-mails enviados por ciclo
+```
+
+Mantenha `Email__Provider=Log` até o domínio estar verificado no Resend (abaixo). Depois de trocar
+para `Resend`, acompanhe o primeiro envio nos logs de processo `EmailOutbox` do Backoffice: o
+motivo de falha mostra o status devolvido pelo Resend (ex.: `Resend respondeu 403 (validation_error)`
+quando o domínio ainda não está verificado).
+
+### 📧 Domínio de e-mail no Resend (SPF, DKIM e DMARC)
+
+Tarefa manual, feita uma vez, antes de ligar o provedor `Resend` em produção. O DNS de
+`moneymanager.com.br` fica no Cloudflare.
+
+1. No painel do Resend, em **Domains → Add Domain**, cadastre `moneymanager.com.br` e escolha a
+   região. O Resend mostra os registros a criar — copie os valores exatamente como aparecem.
+2. No Cloudflare (**DNS → Records**), crie os registros indicados, todos **DNS only** (nuvem
+   cinza):
+   - **DKIM:** registro `TXT` em `resend._domainkey` com a chave pública mostrada pelo Resend;
+   - **SPF e retorno de devoluções:** registro `MX` e registro `TXT` (`v=spf1 include:...`) no
+     subdomínio de envio indicado pelo Resend (normalmente `send`). Eles não substituem o SPF do
+     domínio raiz.
+3. Revise os registros padrão herdados do Registro.br: um **MX nulo** (`.`) no domínio raiz declara
+   que o domínio não recebe e-mail e alguns provedores recusam mensagens de remetentes assim —
+   remova-o. O `TXT v=spf1 -all` do raiz pode ficar (o envio usa o SPF do subdomínio).
+4. **DMARC:** deixe o `TXT` em `_dmarc` com `v=DMARC1; p=none;` enquanto valida a entrega (o padrão
+   herdado é `p=reject`). Depois de confirmar que os e-mails chegam autenticados, suba para
+   `p=quarantine` e, por fim, `p=reject`.
+5. Volte ao Resend e clique em **Verify DNS Records**; aguarde o domínio ficar **Verified**.
+6. Crie a chave em **API Keys** com permissão **Sending access** restrita ao domínio, guarde-a em
+   `Email__ResendApiKey` no serviço do Worker e troque `Email__Provider` para `Resend`.
+7. Teste o envio real e confira a chegada na caixa de entrada (não no spam) no Gmail e no Outlook;
+   no Gmail, **Mostrar original** deve indicar `SPF: PASS`, `DKIM: PASS` e `DMARC: PASS`.
+8. Só então ligue o bloqueio por e-mail não confirmado na API Operacional:
+   `EmailConfirmation__EnforceAfterDeadline=true`.
 
 ---
 

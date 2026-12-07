@@ -8,6 +8,7 @@ using MoneyManager.Infrastructure.Observability;
 using MoneyManager.Infrastructure.Repositories;
 using MoneyManager.Infrastructure.Services;
 using MoneyManager.Infrastructure.Services.AI;
+using MoneyManager.Infrastructure.Services.Email;
 using MoneyManager.Infrastructure.WorkerControl;
 using MoneyManager.Observability;
 
@@ -60,6 +61,11 @@ internal static class ApplicationServicesExtensions
 
         // Retenção das conversas do assistente (AssistantRetentionWorker)
         services.AddScoped<IAssistantRetentionService, AssistantRetentionService>();
+
+        // Fila de e-mails (EmailOutboxWorker): provedor de Email:Provider (Log ou Resend; só o Worker
+        // fala com o Resend) e o processamento da fila
+        services.AddEmailSender(configuration);
+        services.AddScoped<IEmailOutboxProcessingService, EmailOutboxProcessingService>();
 
         return services;
     }

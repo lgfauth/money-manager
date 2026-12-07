@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
+import { AuthBrandPanel } from "@/components/shared/auth-brand-panel";
 import { FormErrorSummary } from "@/components/shared/form-error-summary";
 import { registerSchema, type RegisterFormData } from "@/lib/validators";
 import { useRegister } from "@/hooks/use-auth";
@@ -29,22 +30,7 @@ export default function RegisterPage() {
 
   return (
     <div className="login-page">
-      <div className="login-panel-left">
-        <div className="login-logo">
-          <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
-            <polyline
-              points="10,44 22,28 32,36 44,18 54,26"
-              stroke="#0A2B1E"
-              strokeWidth="4.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="44" cy="18" r="5" fill="#0A2B1E" />
-          </svg>
-        </div>
-        <h1 className="login-brand">MoneyManager</h1>
-        <p className="login-tagline">Controle financeiro inteligente</p>
-      </div>
+      <AuthBrandPanel />
 
       <div className="login-panel-right">
         <h2 className="login-title">Criar conta</h2>

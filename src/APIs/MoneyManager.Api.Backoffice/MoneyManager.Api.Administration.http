@@ -25,3 +25,51 @@ Authorization: Bearer {{adminToken}}
 Accept: application/json
 
 ###
+
+# Templates de e-mail (especificação 013). Tipos: EmailConfirmation, PasswordReset,
+# PasswordChanged, EmailChangedNotice. Leitura e pré-visualização: qualquer papel;
+# edição e envio de teste: admin.
+
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates/PasswordReset
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
+POST {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates/PasswordReset/preview
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "subject": "Redefinição de senha do MoneyManager",
+  "markdown": "Olá, {{nome}}!\n\n[Criar nova senha]({{link}})\n\nO link vale por {{validade}}."
+}
+
+###
+
+PUT {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates/PasswordReset
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "subject": "Redefinição de senha do MoneyManager",
+  "markdown": "Olá, {{nome}}!\n\n[Criar nova senha]({{link}})\n\nO link vale por {{validade}}."
+}
+
+###
+
+POST {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates/PasswordReset/send-test
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "toEmail": "seu-email@exemplo.com"
+}
+
+###

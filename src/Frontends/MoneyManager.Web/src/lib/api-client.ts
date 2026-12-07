@@ -1,6 +1,7 @@
 import { useAuthStore } from "@/stores/auth-store";
 import { createApiClientError } from "@/lib/api-errors";
 import { refreshSession } from "@/lib/session-refresh";
+import { isEmailNotConfirmedResponse } from "@/lib/email-confirmation";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
@@ -31,6 +32,17 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   }
 
   return text;
+}
+
+/**
+ * Marca o bloqueio por e-mail não confirmado (403 `email_not_confirmed`) no auth-store, para o
+ * dashboard trocar o conteúdo pela tela "Confirme seu e-mail". Não desloga nem renova a sessão.
+ * Chamada também pelos envios que não passam pelo apiClient (assistente e comprovantes).
+ */
+export function reportEmailConfirmationRequired(status: number, body: unknown): void {
+  if (isEmailNotConfirmedResponse(status, body)) {
+    useAuthStore.getState().setEmailConfirmationRequired(true);
+  }
 }
 
 interface PostBehavior {
@@ -115,6 +127,7 @@ async function fetchOnce<T>(
   }
 
   if (!res.ok) {
+    reportEmailConfirmationRequired(res.status, body);
     const fallback =
       res.status === 404
         ? "Recurso não encontrado. Verifique a configuração do servidor."
@@ -175,6 +188,7 @@ export const apiClient = {
       const body = await parseResponseBody(res);
 
       if (!res.ok) {
+        reportEmailConfirmationRequired(res.status, body);
         throw createApiClientError(res.status, body, `HTTP ${res.status}`);
       }
 

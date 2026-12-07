@@ -27,6 +27,74 @@ public class ExceptionHandlingMiddlewareTests
         return (context.Response.StatusCode, document.RootElement.GetProperty("message").GetString()!);
     }
 
+    private static async Task<(DefaultHttpContext Context, JsonElement Body)> RunWithBodyAsync(Exception exception)
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns("Production");
+        var middleware = new ExceptionHandlingMiddleware(
+            _ => throw exception, NullLogger<ExceptionHandlingMiddleware>.Instance, environment);
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        return (context, document.RootElement.Clone());
+    }
+
+    [Theory]
+    [InlineData(UserTokenException.InvalidCode)]
+    [InlineData(UserTokenException.ExpiredCode)]
+    [InlineData(UserTokenException.UsedCode)]
+    [InlineData(UserTokenException.EmailMismatchCode)]
+    public async Task InvokeAsync_WithUserTokenException_ShouldReturn400WithDistinctCode(string code)
+    {
+        // Arrange
+        var exception = code switch
+        {
+            UserTokenException.ExpiredCode => UserTokenException.Expired(),
+            UserTokenException.UsedCode => UserTokenException.Used(),
+            UserTokenException.EmailMismatchCode => UserTokenException.EmailMismatch(),
+            _ => UserTokenException.Invalid(),
+        };
+
+        // Act
+        var (context, body) = await RunWithBodyAsync(exception);
+
+        // Assert
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        Assert.Equal(code, body.GetProperty("code").GetString());
+        Assert.Equal(exception.Message, body.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithEmailSendLimit_ShouldReturn429WithWaitInBodyAndHeader()
+    {
+        // Act
+        var (context, body) = await RunWithBodyAsync(new EmailSendLimitException(TimeSpan.FromSeconds(150)));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status429TooManyRequests, context.Response.StatusCode);
+        Assert.Equal("150", context.Response.Headers.RetryAfter.ToString());
+        Assert.Equal(EmailSendLimitException.ErrorCode, body.GetProperty("code").GetString());
+        Assert.Equal(150, body.GetProperty("retryAfterSeconds").GetInt32());
+        Assert.Equal("Aguarde 3 minutos para pedir um novo e-mail.", body.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task InvokeAsync_WithExceptionWithoutCode_ShouldLeaveCodeAndWaitEmpty()
+    {
+        // Act
+        var (context, body) = await RunWithBodyAsync(new KeyNotFoundException("User not found"));
+
+        // Assert
+        Assert.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("code").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("retryAfterSeconds").ValueKind);
+        Assert.False(context.Response.Headers.ContainsKey("Retry-After"));
+    }
+
     [Fact]
     public async Task InvokeAsync_WithAssistantUnavailable_ShouldReturn503WithMessage()
     {

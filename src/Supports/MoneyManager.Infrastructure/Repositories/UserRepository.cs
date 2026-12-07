@@ -26,6 +26,27 @@ public class UserRepository : Repository<User>, IUserRepository
     public static FilterDefinition<User> BuildRefreshTokenFilter(string refreshToken) =>
         Builders<User>.Filter.Eq(u => u.RefreshToken, refreshToken);
 
+    public async Task<bool> MarkEmailConfirmedAsync(string userId, string email, DateTime confirmedAtUtc)
+    {
+        var result = await Collection.UpdateOneAsync(
+            BuildEmailConfirmationFilter(userId, email),
+            BuildEmailConfirmedUpdate(confirmedAtUtc));
+        return result.MatchedCount > 0;
+    }
+
+    /// <summary>
+    /// O usuário, só se o e-mail da conta ainda for o do token: uma troca de e-mail entre a leitura e
+    /// a gravação não deixa o endereço novo confirmado pelo link do antigo.
+    /// </summary>
+    public static FilterDefinition<User> BuildEmailConfirmationFilter(string userId, string email) =>
+        Builders<User>.Filter.Eq(u => u.Id, userId) & Builders<User>.Filter.Eq(u => u.Email, email);
+
+    /// <summary>Confirmação: só a data de confirmação e a de atualização, sem regravar o usuário inteiro.</summary>
+    public static UpdateDefinition<User> BuildEmailConfirmedUpdate(DateTime confirmedAtUtc) =>
+        Builders<User>.Update
+            .Set(u => u.EmailConfirmedAt, confirmedAtUtc)
+            .Set(u => u.UpdatedAt, confirmedAtUtc);
+
     public async Task<IEnumerable<User>> GetPagedAsync(int skip, int take)
     {
         var filter = Builders<User>.Filter.Eq(u => u.IsDeleted, false);

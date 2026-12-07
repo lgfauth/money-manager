@@ -1,12 +1,32 @@
 "use client";
 
+import { Suspense } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { CheckCircle, Loader2 } from "lucide-react";
 import { loginSchema, type LoginFormData } from "@/lib/validators";
 import { useLogin } from "@/hooks/use-auth";
+import { AuthBrandPanel } from "@/components/shared/auth-brand-panel";
 import { FormErrorSummary } from "@/components/shared/form-error-summary";
+import { PASSWORD_RESET_SUCCESS_PARAM } from "@/lib/password-reset";
+
+/** Aviso depois de criar a nova senha pelo link de recuperação. */
+function PasswordResetNotice() {
+  const hasResetPassword = useSearchParams().has(PASSWORD_RESET_SUCCESS_PARAM);
+  if (!hasResetPassword) return null;
+
+  return (
+    <div className="login-notice login-notice-success" role="status">
+      <CheckCircle className="h-4 w-4" aria-hidden="true" />
+      <div>
+        <p className="login-notice-title">Senha alterada</p>
+        <p>Entre com a nova senha. Por segurança, os outros aparelhos conectados à conta vão precisar entrar de novo.</p>
+      </div>
+    </div>
+  );
+}
 
 export default function LoginPage() {
   const {
@@ -25,28 +45,17 @@ export default function LoginPage() {
 
   return (
     <div className="login-page">
-      {/* Painel esquerdo — escuro */}
-      <div className="login-panel-left">
-        <div className="login-logo">
-          <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
-            <polyline
-              points="10,44 22,28 32,36 44,18 54,26"
-              stroke="#0A2B1E"
-              strokeWidth="4.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="44" cy="18" r="5" fill="#0A2B1E" />
-          </svg>
-        </div>
-        <h1 className="login-brand">MoneyManager</h1>
-        <p className="login-tagline">Controle financeiro inteligente</p>
-      </div>
+      <AuthBrandPanel />
 
       {/* Painel direito — formulário */}
       <div className="login-panel-right">
         <h2 className="login-title">Bem-vindo</h2>
         <p className="login-subtitle">Entre com suas credenciais</p>
+
+        {/* useSearchParams exige um limite de Suspense para a rota poder ser pré-renderizada */}
+        <Suspense fallback={null}>
+          <PasswordResetNotice />
+        </Suspense>
 
         {/* method="post": sem JS hidratado, o GET padrão levaria a senha para a URL */}
         <form method="post" onSubmit={handleSubmit(onSubmit)}>
@@ -85,6 +94,10 @@ export default function LoginPage() {
                 {errors.password.message}
               </p>
             )}
+          </div>
+
+          <div className="login-forgot">
+            <Link href="/forgot-password">Esqueci minha senha</Link>
           </div>
 
           <button

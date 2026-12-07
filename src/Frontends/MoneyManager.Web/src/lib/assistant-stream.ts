@@ -1,4 +1,9 @@
-import { buildAuthenticatedRequest, SessionUnauthorizedError, sendWithSessionRefresh } from "@/lib/api-client";
+import {
+  buildAuthenticatedRequest,
+  reportEmailConfirmationRequired,
+  SessionUnauthorizedError,
+  sendWithSessionRefresh,
+} from "@/lib/api-client";
 import { createApiClientError } from "@/lib/api-errors";
 import type { AssistantStreamEvent } from "@/types/assistant";
 
@@ -77,6 +82,7 @@ export async function streamAssistantQuestion({
     } catch {
       // Corpo sem JSON (proxy): fica o texto
     }
+    reportEmailConfirmationRequired(response.status, body);
     throw createApiClientError(
       response.status,
       body,

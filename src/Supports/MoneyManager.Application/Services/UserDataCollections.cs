@@ -81,6 +81,8 @@ public static class UserDataCollections
         Create<Subscription>("subscriptions", u => u.Subscriptions),
         Create<UserReport>("user_reports", u => u.UserReports),
         Create<UserPresence>("user_presences", u => u.UserPresences),
+        Create<EmailOutboxItem>("email_outbox", u => u.EmailOutbox),
+        Create<UserToken>("user_tokens", u => u.UserTokens),
 
         // Assistente financeiro: propostas e mensagens antes das conversas a que pertencem
         Create<AssistantPendingAction>("assistant_pending_actions", u => u.AssistantPendingActions),

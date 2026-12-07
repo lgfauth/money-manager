@@ -103,3 +103,11 @@ export function getApiErrorMessage(
 ): string {
   return getApiErrorMessages(error, fallbackMessage)[0] ?? fallbackMessage;
 }
+/** Código estável do motivo do erro (`code` do corpo da API), quando houver. */
+export function getApiErrorCode(error: unknown): string | null {
+  if (!(error instanceof ApiClientError)) return null;
+  if (!error.data || typeof error.data !== "object") return null;
+
+  const code = (error.data as { code?: unknown }).code;
+  return typeof code === "string" && code ? code : null;
+}

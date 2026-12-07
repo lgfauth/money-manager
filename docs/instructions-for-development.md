@@ -140,8 +140,11 @@ Regras estruturais:
 - **Erros por exceção** — os services lançam exceções específicas
   (`KeyNotFoundException`, `InvalidOperationException`, `ConcurrencyException`,
   `PremiumRequiredException`, `AssistantUnavailableException`, `AssistantQuotaExceededException`,
-  `BankMcpKeyExpiredException`…) que o
-  `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern.
+  `BankMcpKeyExpiredException`, `UserTokenException`, `EmailSendLimitException`…) que o
+  `ExceptionHandlingMiddleware` converte em status HTTP. Não há Result/Union pattern. Quando o
+  frontend precisa distinguir o motivo, o corpo de erro (`ApiErrorResponse`) traz `code` (ex.:
+  `token_expired`) e, nos limites, `retryAfterSeconds` (também no cabeçalho `Retry-After`); nos
+  demais erros os dois vêm nulos.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
   que apaga todas as coleções de `UserDataCollections`), a limpeza de dados órfãos do
@@ -199,6 +202,68 @@ Destaques:
   bem-sucedida (`POST /api/auth/refresh`) chama `RecordSessionRefreshAsync`, que atualiza último
   acesso, dia ativo e plataforma sem contar login (sem documento prévio, cria com
   `loginCount = 0`).
+- **Confirmação de e-mail** (`EmailConfirmationService`, especificação 013) —
+  o cadastro (`AuthService.RegisterAsync`) define `EmailConfirmationDeadline` = cadastro + 7 dias,
+  emite um token de 7 dias e enfileira o `EmailConfirmation` com o link
+  `{Email:WebBaseUrl}/confirm-email?token=…`; falha ao enfileirar não impede o cadastro (fica no
+  log só com o ID do usuário). A troca de e-mail (`UserProfileService.UpdateEmailAsync`, só quando
+  o endereço muda, não só maiúsculas) zera `EmailConfirmedAt`, define novo prazo de 7 dias,
+  invalida os tokens de confirmação anteriores, enfileira a confirmação para o endereço novo e o
+  `EmailChangedNotice` para o antigo (o endereço novo não aparece no aviso).
+  `POST /api/auth/confirm-email` (anônimo, rate limit `auth`) recebe `{ token }`: token válido
+  grava `EmailConfirmedAt` (só se o e-mail da conta ainda for o do token) e invalida os demais
+  tokens de confirmação → `{ status: "Confirmed" }`; e-mail já confirmado →
+  `{ status: "AlreadyConfirmed" }`; senão `400` com `code` `token_invalid` (desconhecido, de outra
+  finalidade ou substituído por um mais novo), `token_expired`, `token_used` ou
+  `token_email_mismatch` (emitido para um endereço que não é mais o da conta).
+  `POST /api/auth/resend-confirmation` (autenticado) invalida os links anteriores e enfileira um
+  novo (`{ status: "Sent" }`, ou `AlreadyConfirmed` sem enviar nada); acima de 1 envio a cada 3
+  minutos ou de 5 em 24 horas (`EmailSendLimits`, contados nos itens `EmailConfirmation` do usuário
+  em `email_outbox`, inclusive os do cadastro e da troca) responde `429` com `code`
+  `email_send_limit` e `retryAfterSeconds`. `GET /api/auth/me` passa a devolver `emailConfirmed`,
+  `emailConfirmationDeadline` (vazio nos usuários anteriores à confirmação, que não têm prazo) e
+  o `email` atual do cadastro (não o do token, que fica desatualizado após a troca).
+- **Bloqueio por e-mail não confirmado** (`EmailConfirmationEnforcementService` +
+  `EmailConfirmationEnforcementMiddleware`, especificação 013) — com
+  `EmailConfirmation:EnforceAfterDeadline` ligado (desligado por padrão; só ligar com o envio pelo
+  domínio funcionando), quem tem `EmailConfirmationDeadline` vencido e `EmailConfirmedAt` vazio
+  recebe `403` com `code` `email_not_confirmed` em toda requisição autenticada a endpoint
+  `[Authorize]`. Passam sempre as rotas anônimas (ou sem autorização) e as ações com
+  `[AllowUnconfirmedEmail]`: `GET api/auth/me`, `POST api/auth/refresh`, `POST api/auth/logout`,
+  `POST api/auth/resend-confirmation`, `POST api/auth/confirm-email`, `GET api/profile`,
+  `POST api/profile/update-email`, `GET api/accountdeletion/data-count` e
+  `POST api/accountdeletion/delete-account`. Usuários sem prazo (anteriores à confirmação),
+  confirmados, excluídos ou inexistentes nunca são bloqueados. A situação (o prazo, não a decisão)
+  fica em `IMemoryCache` por 60 s por usuário — no máximo uma consulta por minuto por usuário
+  ativo, e o bloqueio começa na hora do prazo mesmo em cache; a confirmação pelo link, a troca de
+  e-mail (novo prazo) e a redefinição de senha (que confirma o e-mail) removem a entrada, então o
+  desbloqueio vale na próxima requisição, sem novo login. Como o blacklist de tokens, o cache é
+  da instância (a API roda com uma). Falha na consulta não bloqueia (aviso no log só com o ID do
+  usuário). A requisição recusada é registrada no log só com o ID do usuário.
+- **Recuperação de senha** (`PasswordResetService`, especificação 013) —
+  `POST /api/auth/forgot-password` (anônimo, rate limit `auth`) recebe `{ email }` e responde
+  sempre `200` com a mesma `message`, exista a conta ou não, e só depois de um tempo mínimo de
+  600 ms (`MinimumResponseTime`), para não revelar quais e-mails estão cadastrados. Só uma conta
+  existente e não excluída recebe o link: emite um token de 1 hora (invalidando os links de
+  recuperação anteriores) e enfileira o `PasswordReset` com `{Email:WebBaseUrl}/reset-password?token=…`.
+  O limite de 1 envio a cada 3 minutos e 5 em 24 horas (`EmailSendLimits`, sobre os itens
+  `PasswordReset` do usuário em `email_outbox`) e as falhas ao enfileirar ficam só no log, sem
+  mudar a resposta. `POST /api/auth/reset-password` (anônimo, rate limit `auth`) recebe
+  `{ token, newPassword }` (regras de senha do cadastro, `PasswordRules`): grava a nova senha,
+  consome o token, limpa o refresh token (encerra as sessões renováveis; o access token já emitido
+  vale até vencer), confirma o e-mail se ainda não estava (invalidando os links de confirmação),
+  invalida os demais links de recuperação e enfileira o `PasswordChanged` → `204`. Token
+  desconhecido, de outra finalidade, substituído ou de conta excluída → `400` com `code`
+  `token_invalid`; vencido → `token_expired`; usado → `token_used`; emitido para um endereço que
+  não é mais o da conta → `token_email_mismatch`.
+- **Tokens de uso único por e-mail** (`UserTokenService`, coleção `user_tokens`) — 32 bytes
+  aleatórios em Base64Url no link; no banco só o hash SHA-256 (`tokenHash`, índice único), com
+  finalidade (`UserTokenPurpose`), e-mail de referência, validade, uso e invalidação. Emitir um
+  token invalida os anteriores do usuário com a mesma finalidade; invalidar só marca
+  `InvalidatedAt`. O consumo é uma atualização condicional (não usado, não invalidado, não
+  vencido), então dois cliques no mesmo link não o consomem duas vezes. O MongoDB apaga cada token
+  7 dias depois de `expiresAt` (índice TTL `expiresAt_ttl`), para um link vencido ainda ser
+  reconhecido como vencido. Nenhum log registra token ou endereço.
 - **Categorias padrão** (`POST /api/categories/defaults`, `CategoryService.CreateDefaultsAsync`):
   cria as categorias da lista `DefaultCategorySeed` (`Domain/Seeds`) que o usuário ainda não
   tem — mesmo nome e tipo, sem diferenciar acentos e maiúsculas —, reativa as padrão excluídas
@@ -483,7 +548,7 @@ Destaques:
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
-  `user_reports`, `user_presences`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
+  `user_reports`, `user_presences`, `email_outbox`, `user_tokens`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
   `assistant_conversations`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
   exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
@@ -499,6 +564,10 @@ Destaques:
   não está na lista nem em `UserDataCollections.Exceptions` (com justificativa).
 - **ExceptionHandlingMiddleware** — erros padronizados no formato `ApiErrorResponse`
   (montado por `ApiErrorResponseFactory`).
+- **EmailConfirmationEnforcementMiddleware** — depois de `UseAuthentication` e antes do rate
+  limiter: `403` `email_not_confirmed` para quem passou do prazo de confirmação do e-mail, com o
+  interruptor `EmailConfirmation:EnforceAfterDeadline` ligado (ver "Bloqueio por e-mail não
+  confirmado").
 - **Relatórios** (`Reports`) — `GET /api/reports/overview` consolida contas e
   cartões no período, em regime de competência (parcelas na data de cada parcela)
   ou de caixa (compras da fatura na data do pagamento), excluindo transferências
@@ -522,7 +591,7 @@ Destaques:
 - **Fila de comandos de worker** (`WorkerCommandQueueService`) — enfileira
   `run-now`/`pause`/`resume` para os workers via MongoDB (`AdminJobsController`:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
-  `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`). A tela de jobs lista os jobs do catálogo
+  `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`, `EmailOutboxWorker`). A tela de jobs lista os jobs do catálogo
   `JobCatalog` do `AdminObservabilityController` (`ScheduledTransactionWorker`,
   `CreditCardInvoiceWorker` e `AssistantRetentionWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
@@ -550,6 +619,28 @@ Destaques:
   30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro) considera a busca, mas não a
   faixa. `noRecordSince` traz a criação do registro de presença mais antigo, para exibir "Sem
   registro desde"; parâmetros inválidos → `400` com os erros do `UserActivityListRequestValidator`.
+- **Templates de e-mail** (`AdminEmailTemplatesController` → `EmailTemplateAdminService`, na
+  Application; especificação 013) — `/api/admin/email-templates`, um template por `EmailType` na
+  coleção `email_templates`. `GET` (lista) e `GET /{type}` (detalhe com o Markdown), com o
+  template gravado ou, se não houver, o padrão do `EmailTemplateCatalog`; `POST /{type}/preview`
+  monta o assunto e o corpo enviados, sem gravar, com os dados de exemplo do tipo e o layout fixo
+  (assunto, HTML completo e texto). Os três com a política `AdminViewer`. `PUT /{type}` grava o
+  assunto e o Markdown e `POST /{type}/send-test` grava na fila (`email_outbox`, sem `userId`) um
+  e-mail do tipo com os dados de exemplo para o endereço informado; o Worker o envia com o template
+  gravado. Os dois com `AdminAdmin` e auditoria com o alvo `email-templates`
+  (`email-templates/update` com o tipo e os tamanhos, sem o conteúdo; `email-templates/send-test`
+  com o endereço mascarado, `m***@dominio`). O tipo na rota é o nome do enum (ex.:
+  `PasswordReset`, sem diferenciar maiúsculas); outro valor → `404`. O preview e o `PUT` são
+  validados por `EmailTemplateUpdateValidator` (assunto obrigatório em uma linha, até 200
+  caracteres; corpo obrigatório até 20.000; só placeholders permitidos para o tipo, no assunto e
+  no corpo; obrigatórios presentes no corpo; nenhum placeholder incompleto) e o envio de teste por
+  `EmailTemplateSendTestValidator` (um único endereço); inválido → `400` com as mensagens. O
+  Markdown é convertido ao salvar e na pré-visualização por `EmailTemplateMarkdownConverter`
+  (`Markdig`, só na API Backoffice): HTML digitado vira texto, o texto puro tem o endereço de cada
+  link entre parênteses e os placeholders são preservados, inclusive dentro de links
+  (`EmailTemplateMarkdown` troca-os por marcadores antes da conversão). Na subida, o
+  `EmailTemplateSeeder` cria os templates padrão que faltarem, sem alterar os existentes; se o
+  banco falhar, a API sobe e o Worker usa o padrão do código.
 - **Assistente financeiro** (`AdminAssistantController` → `AssistantAdminService`,
   `AssistantMetricsService` e `AssistantMessageExplorerService`, na Application; especificação 009).
   - **Dashboard** (`GET /api/admin/assistant/metrics` e `GET /api/admin/assistant/tools/metrics`,
@@ -631,6 +722,7 @@ sobre Application + Infrastructure. Cada worker tem um par
 | `AssistantRetentionWorker` | `AssistantRetention` | Apaga, uma vez por dia (04:00 de Brasília), as conversas do assistente sem mensagem há mais que `AssistantRetentionSchedule:RetentionMonths` meses (padrão 12) |
 | `InvoiceImportWorker` | `InvoiceImport` | Processa a fila de importações de fatura de cartão por IA (`InvoiceImportProcessor` → `InvoiceImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 | `StatementImportWorker` | `StatementImport` | Processa a fila de importações de extrato de conta em PDF, imagens ou planilha por IA (`StatementImportProcessor` → `StatementImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
+| `EmailOutboxWorker` | `EmailOutbox` | Envia os e-mails da fila `email_outbox` pelo provedor de `Email:Provider` (`EmailOutboxProcessor` → `EmailOutboxProcessingService`); verifica a fila a cada 15 s e só registra execução quando há trabalho |
 
 Destaques:
 
@@ -751,6 +843,30 @@ mesmos padrões da fatura; especificação 011):
   em falha temporária; desligamento do host devolve o job à fila sem contar tentativa. Logs só com
   contagens e presença de campos, sem conteúdo, descrições, valores, saldos ou dados bancários.
 
+**Fila de e-mails** (`EmailOutboxWorker`, especificação 013; opções do processamento na seção
+`EmailOutbox` e do provedor na seção `Email`):
+
+- A API nunca envia e-mail: grava um item pendente em `email_outbox` pelo `IEmailOutboxService`
+  (tipo, usuário, destinatário e valores dos placeholders permitidos para o tipo). Só o Worker fala
+  com o provedor.
+- Cada ciclo: itens em `Sending` há mais de `StuckAfterMinutes` (10) voltam para `Pending` ou, se
+  já usaram `MaxAttempts` tentativas, viram `Failed`; depois reserva atomicamente até
+  `MaxItemsPerCycle` (20) itens `Pending` com `NextAttemptAt` vencido (`ClaimNextDueAsync`, um
+  item por vez, somando a tentativa), então dois Workers nunca enviam o mesmo item.
+- Por item: monta assunto, HTML e texto com o template atual de `email_templates` (editado no
+  Backoffice) ou, se não houver ou estiver incompleto, o padrão do `EmailTemplateCatalog`
+  (`EmailRenderer`: valores escapados no HTML, cabeçalho e rodapé fixos) e envia pelo
+  `IEmailSender`. Enviado → `Sent`, com `SentAt`; recusa definitiva do provedor (4xx exceto 429) →
+  `Failed` na hora; erro temporário (rede, tempo esgotado, 429, 5xx) → volta para `Pending` com
+  espera de 1, 5, 15 e 60 minutos (depois, 60) até `MaxAttempts` (5), quando vira `Failed`. Ao
+  enviar ou falhar de vez, os valores dos placeholders (que podem conter link com token) são
+  apagados do item. Desligamento do host devolve o item à fila sem contar a tentativa.
+- O MongoDB apaga cada item 30 dias após a criação (índice TTL `createdAt_ttl`). A coleção está em
+  `UserDataCollections` (exclusão de conta e limpeza de órfãos).
+- Logs e `worker_process_logs` só com tipo, ID do item, ID do usuário, tentativas e motivo (ex.:
+  "Resend respondeu 503") — nunca endereço, token, assunto ou conteúdo.
+- Aceita `run-now`, `pause` e `resume` pelo Backoffice, como os demais.
+
 ### 4.4 Frontend Web — `src/Frontends/MoneyManager.Web`
 
 Interface principal do usuário final (Next.js 16 / React 19). Organização em
@@ -804,7 +920,16 @@ grupo `(secure)`, `login` e rotas `api` (`login`, `logout` e o proxy
 disparo manual de workers), Auditoria, Documentos (editor Markdown), Erros e
 latência, Manutenção financeira (inclui a seção "Dados órfãos de contas excluídas": simulação
 obrigatória com o mesmo motivo antes de habilitar a exclusão, confirmação com o total e
-recomendação de backup), Assinaturas, Uso dos usuários e Assistente.
+recomendação de backup), E-mails (templates), Assinaturas, Uso dos usuários e Assistente.
+
+- **E-mails** (`/email-templates`): lista dos templates com tipo, assunto, situação (padrão ou
+  editado), última alteração e quem alterou. A edição (`/email-templates/[type]`) tem o assunto, os
+  placeholders permitidos do tipo (os obrigatórios destacados; o clique insere no cursor) e o corpo
+  em Markdown, com pré-visualização automática pela API (dados de exemplo; HTML num `iframe` com
+  `sandbox` vazio, sem scripts, e texto puro em abas). Erros de validação do salvar aparecem ao lado
+  do formulário, sem perder o texto; a página avisa de alterações não salvas. O envio de teste pede
+  o endereço e usa o template salvo. Como o papel não fica visível no navegador (token em cookie
+  `httpOnly`), salvar e enviar teste ficam disponíveis e o `403` vira "Somente Admin".
 
 - **Uso dos usuários** (`/user-activity`): cartões com o resumo da API, filtro por faixa (aplicado
   ao trocar a opção), busca por nome ou e-mail e paginação, que voltam para a primeira página ao
@@ -875,6 +1000,26 @@ A revisão da importação de extrato (especificação 011; usada pelo `AccountS
   efeito das transações com data posterior; sem saldo final no extrato, não há comparação.
 
 As regras podem ser reaplicadas sobre o mesmo job, como na confirmação, sem acumular alertas.
+O envio de e-mail (especificação 013) fica em `Services/Email/`: `IEmailSender` (contrato do
+provedor, com `EmailMessage` e `EmailSendResult` — enviado, falha temporária ou definitiva),
+`EmailOptions` (seção `Email`: provedor `Log` ou `Resend`, chave do Resend, remetente e URL base do
+Web, com `GetValidationErrors`), `EmailTemplateCatalog` (por `EmailType`: placeholders permitidos e
+obrigatórios — `{{nome}}`, `{{link}}`, `{{validade}}`, `{{email}}` —, assunto e corpo padrão em
+Markdown, HTML e texto, dados de exemplo, o layout fixo e `ContentOrDefault`, que escolhe entre o
+template gravado e o padrão), `EmailRenderer` (substituição em uma passada; no HTML os valores são
+escapados, mantendo acentos), `EmailTemplateMarkdown` (`EmailTemplateDraft` e a proteção dos
+placeholders na conversão do Markdown feita pelo Backoffice) e `EmailAddressMask` (endereço
+mascarado para a auditoria). Fora da pasta ficam `EmailOutboxService`
+(`IEmailOutboxService.EnqueueAsync`, entrada da fila), `EmailOutboxProcessingService`
+(processamento da fila pelo Worker) e `EmailTemplateAdminService` (lista, edição,
+pré-visualização, envio de teste e criação dos padrões dos templates, usado pelo Backoffice).
+`Services/Email/EmailSendLimits` calcula o tempo de espera dos envios pedidos pelo usuário (1 a
+cada 3 minutos e 5 em 24 horas). A confirmação de e-mail usa `UserTokenService` (emissão, busca
+pelo hash, consumo atômico e invalidação dos tokens de `user_tokens`) e `EmailConfirmationService`
+(prazo, envio no cadastro e na troca de e-mail, reenvio com limites e confirmação pelo link); a
+recuperação de senha usa `UserTokenService` e `PasswordResetService` (pedido do link com resposta e
+tempo iguais e redefinição pelo token). As regras de senha nova (cadastro, troca no perfil e
+redefinição) ficam em `Validators/PasswordRules` (`MustBeStrongPassword`).
 O assistente financeiro (especificação 009, em construção e desligado por padrão) fica em
 `Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
 do loop e tabela de preços por modelo em dólares por milhão de tokens) e
@@ -942,6 +1087,12 @@ compacto, com valor positivo e direção (`c`/`d`; sem direção, vale o sinal),
 opcional e pendências em português. Erros são lançados como `StatementDocumentAnalysisException`:
 chave ausente, recusa, resposta truncada (a mensagem pede um período menor), JSON inválido e 4xx
 são definitivos; rede, 5xx, 429/529 e streaming interrompido são temporários;
+`Email/` — `LogEmailSender` (provedor `Log`: não envia, só registra tipo, ID do item e ID do
+usuário), `ResendEmailSender` (provedor `Resend`: `POST https://api.resend.com/emails` por
+`HttpClient` nomeado `resend`, com timeout de 30 s e `Idempotency-Key` com o ID do item; 429, 5xx,
+rede e tempo esgotado são temporários e os demais 4xx definitivos; do corpo de erro só o código
+`name` é guardado) e `EmailServiceCollectionExtensions.AddEmailSender(configuration)`, que valida a
+seção `Email` na subida e registra o provedor de `Email:Provider`;
 `Spreadsheets/XlsxTextExtractor`; `Statements/OfxStatementReader` — `IOfxStatementReader`, leitor
 nativo de extrato OFX de conta para a importação de extrato (especificação 011, usado no envio do OFX):
 aceita OFX 1.x em SGML, com elementos sem fechamento, e OFX 2.x em XML, decidindo pelo conteúdo e
@@ -970,7 +1121,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 
 | Entidade | Descrição |
 |---|---|
-| `User` | Usuário do sistema (senha com hash BCrypt) |
+| `User` | Usuário do sistema (senha com hash BCrypt), com `EmailConfirmedAt` (confirmação do e-mail atual) e `EmailConfirmationDeadline` (cadastro ou troca de e-mail + 7 dias; vazio nos usuários anteriores à confirmação de e-mail) |
 | `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações) e o consentimento do assistente (`AssistantConsentAcceptedAt`, `AssistantConsentVersion`) |
 | `Account` | Conta financeira (corrente, poupança, dinheiro, investimento) — cartões de crédito são a entidade `CreditCard` |
 | `Category` | Categoria de receita ou despesa |
@@ -991,6 +1142,9 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
 | `UserPresence` | Presença do usuário, um documento por usuário: primeiro e último login, último acesso, contador de logins, dias distintos com acesso (dia de Brasília, com o último dia contado em `LastActiveDay`) e plataforma do último acesso (`UserPlatform`); sem IP, nome, e-mail ou User-Agent — coleção `user_presences`, com índice único em `userId` e índice em `lastAccessAt`. Gravada só por upsert atômico no login e na renovação de sessão; apagada no fluxo LGPD |
+| `EmailOutboxItem` | Item da fila de e-mails: usuário (opcional), destinatário, tipo (`EmailType`), valores dos placeholders (apagados após o envio ou a falha definitiva), situação (`EmailOutboxStatus`), tentativas, próxima tentativa, início do envio, motivo da última falha, criação e envio — coleção `email_outbox`, com TTL de 30 dias em `createdAt`, índice de reserva `status + nextAttemptAt` e índice `userId + type + createdAt`; apagada no fluxo LGPD |
+| `UserToken` | Token de uso único enviado por e-mail: usuário, finalidade (`UserTokenPurpose`), hash SHA-256 do token (o texto claro só existe no link), e-mail para o qual foi emitido, validade, uso, invalidação e criação — coleção `user_tokens`, com índice único em `tokenHash`, índice `userId + purpose` e TTL de 7 dias após `expiresAt`; apagada no fluxo LGPD |
+| `EmailTemplate` | Template editável de um tipo de e-mail (dados do sistema, sem usuário): o `EmailType` como `_id` (um por tipo), assunto, corpo em Markdown, HTML e texto puro gerados dele (sem o layout fixo), última alteração e operador (`system` no padrão) — coleção `email_templates`, com os padrões criados pela API Backoffice |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
 | `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, cópia dos cartões de confirmação (`ActionProposals`), modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
 | `AssistantPendingAction` | Alteração proposta pelo assistente (recategorização de uma transação, `Recategorize`, ou em lote, `RecategorizeBatch`): resposta e conversa de origem, antes e depois (`AssistantRecategorizationPayload`, com cópia da descrição, data, valor e parcelas; no lote, um `AssistantRecategorizationItem` por transação em `Items`, cada um com o seu payload, situação `AssistantRecategorizationItemStatus` — `Pending`, `Applied`, `Failed`, `NotSelected` — e mensagem de falha), situação (`Pending`, `Confirmed`, `Cancelled`; `Expired` é calculado), prazo `ExpiresAt` de 10 minutos e data da decisão — coleção `assistant_pending_actions`, com índice `userId + status` e TTL parcial (`expiresAt_pending_ttl`) que apaga só a proposta vencida ainda pendente. A resposta guarda a cópia do cartão em `AssistantMessage.ActionProposals` |
@@ -1006,7 +1160,9 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `StatementImportMatchStatus`,
 `AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
 `AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantRecategorizationItemStatus`,
-`AssistantTransactionSource`.
+`AssistantTransactionSource`, `EmailType` (`EmailConfirmation`, `PasswordReset`,
+`PasswordChanged`, `EmailChangedNotice`), `EmailOutboxStatus` (`Pending`, `Sending`, `Sent`,
+`Failed`), `UserTokenPurpose` (`EmailConfirmation`, `PasswordReset`; gravado como texto).
 
 ---
 
@@ -1141,7 +1297,7 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `AdminCors__AllowedOrigins__*`).
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
-- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Efi__*`
+- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Email__Provider` (Worker — `Log`, padrão, ou `Resend`), `Email__ResendApiKey` (Worker — só por variável de ambiente; obrigatória com `Resend`, senão o Worker não sobe), `Email__FromAddress`/`Email__FromName` (remetente), `Email__WebBaseUrl` (Worker e API Operacional — URL do Web nos links; a API monta o link de confirmação com ela e não sobe se não for uma URL http(s) absoluta), `EmailConfirmation__EnforceAfterDeadline` (API Operacional — bloqueia quem passou do prazo sem confirmar o e-mail; padrão `false`, só ligar depois de o envio pelo domínio funcionar), `EmailOutbox__*` (Worker, opcionais — intervalo, tentativas, item preso e itens por ciclo), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
   tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
   `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa
@@ -1163,6 +1319,7 @@ um segredo ou integração novo, inclua-o em `EnvironmentRequirements`.
 | **Anthropic (Claude)** | `AnthropicLlmClient` / `ILlmClient` | Chamadas do assistente financeiro (`AssistantService`): Messages API em streaming (`CreateStreaming`), com ferramentas, `max_tokens` de `Assistant:MaxOutputTokens`, esforço `low`, cache de prompt e raciocínio devolvido sem alteração entre as voltas. Cliente do SDK próprio com `Assistant:MaxRetries` novas tentativas (429, 5xx, rede), que só acontecem antes de a resposta começar; um evento de erro no meio do streaming ou a conexão encerrada sem `message_stop` encerram a chamada, sem repetir texto. O loop cancela a chamada ao fim de `Assistant:TimeoutSeconds`. Falhas viram `LlmException` (`provider_rate_limited`, `provider_unavailable`, `provider_rejected`, `provider_invalid_response`). Registrado na API Operacional |
 | **Anthropic (Claude)** | `AnthropicInvoiceDocumentAnalysisService` / `IInvoiceDocumentAnalysisService` | Leitura de fatura de cartão (PDF como bloco `document`, imagens como blocos `image` em ordem, planilha como texto) com resposta por streaming do SDK oficial (`IAnthropicClient.Messages.CreateStreaming`, sem novas tentativas automáticas; o fim da mensagem é conferido pelo evento `message_stop`) → dados da fatura, lançamentos (data, descrição, valor, compra/estorno, parcela, titular, cartão, origem, categoria, confiança) e pendências (em português, só problemas reais de leitura; viram alertas `UnreadableContent`). O modelo vem de `Anthropic:Model` ou, por chamada, de `InvoiceDocumentAnalysisRequestDto.Model`; o parâmetro de raciocínio é escolhido por modelo (`ResolveReasoning`: `disabled` no Haiku 5.5, `between_tools` no Sonnet 5.5, sem `thinking` e esforço `low` no Opus 5.5/Fable/Mythos, sem `thinking` em modelo desconhecido). Faturas com blocos por titular vêm em `sections` (titular, tipo nacional/internacional, subtotal impresso, repasse de IOF e itens): os itens herdam o titular do bloco (o índice `h` vale só para itens soltos, formato antigo ainda aceito), o repasse de IOF vira item com `DatedAtClosing` e o documento informa também o total dos lançamentos do período (`invoice.period`), separado do total a pagar. O prompt exclui da lista de itens pagamentos, saldo anterior, subtotais/totais, parcelas de próximas faturas, limites, opções/simulações de pagamento, tabelas de encargos e resumos. Falhas lançam `InvoiceDocumentAnalysisException` com `IsTransient` (rede, tempo esgotado, 408, 429, 5xx/529, erro temporário no meio do streaming, evento ilegível ou streaming encerrado antes do fim) ou definitiva (chave ausente, recusa, `max_tokens`, demais 4xx e erros no meio do streaming, JSON inválido); quem decide repetir é o Worker. Registrado no Worker |
 | **Anthropic (Claude)** | `AnthropicStatementDocumentAnalysisService` / `IStatementDocumentAnalysisService` | Leitura de extrato de conta (especificação 011), chamada pelo `StatementImportWorker`. Mesmo transporte, raciocínio por modelo e classificação de falhas da leitura de fatura. Recebe PDF, imagens ou planilha em texto, com as categorias de receita e de despesa do usuário. Devolve os dados do extrato (banco, agência, conta, período, saldos inicial e final com sinal e data do saldo final), os lançamentos (data com ano opcional, descrição, valor positivo, crédito/débito, origem, categoria, confiança) e as pendências. Falhas lançam `StatementDocumentAnalysisException` com `IsTransient`; a resposta truncada pede um período menor |
+| **Resend (e-mail)** | `ResendEmailSender` / `IEmailSender` | Envio dos e-mails da fila `email_outbox` (especificação 013) pela API HTTP do Resend, sem pacote NuGet, só pelo `EmailOutboxWorker`. Remetente `MoneyManager <nao-responder@moneymanager.com.br>`, domínio verificado no Resend (SPF, DKIM e DMARC; passo a passo em `RAILWAY_QUICK_START.md`). Enquanto o domínio não estiver verificado, usa-se o provedor `Log` (`LogEmailSender`), que não envia nada |
 | **Open Finance (Pluggy via MCP)** | `BankMcpClient` / `IBankMcpClient` | Sincronização de contas e transações bancárias |
 | **EfiBank** | `EfiBankPaymentGateway` / `IPaymentGateway` | Gateway de pagamento para assinaturas |
 | **AES** | `AesEncryptionService` / `IEncryptionService` | Criptografia de dados sensíveis (ex.: credenciais de conexão bancária) |

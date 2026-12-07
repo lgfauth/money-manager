@@ -115,4 +115,84 @@ public class MongoContextIndexTests
         Assert.Equal(new BsonDocument("expiresAt", 1), keys);
         Assert.Equal(new BsonDocument("status", "Pending"), partialFilter);
     }
+
+    [Fact]
+    public void BuildEmailOutboxTtlIndex_ShouldExpireItems30DaysAfterCreation()
+    {
+        // Act
+        var index = MongoContext.BuildEmailOutboxTtlIndex();
+        var keys = index.Keys.Render(EmailOutboxRenderArgs());
+
+        // Assert
+        Assert.Equal(TimeSpan.FromDays(30), MongoContext.EmailOutboxTtl);
+        Assert.Equal(TimeSpan.FromDays(30), index.Options.ExpireAfter);
+        Assert.Equal("createdAt_ttl", index.Options.Name);
+        Assert.Equal(new BsonDocument("createdAt", 1), keys);
+    }
+
+    [Fact]
+    public void BuildEmailOutboxClaimIndex_ShouldCoverStatusAndNextAttempt()
+    {
+        // Act
+        var keys = MongoContext.BuildEmailOutboxClaimIndex().Keys.Render(EmailOutboxRenderArgs());
+
+        // Assert
+        Assert.Equal(new BsonDocument { { "status", 1 }, { "nextAttemptAt", 1 } }, keys);
+    }
+
+    [Fact]
+    public void BuildEmailOutboxUserTypeIndex_ShouldCoverUserTypeAndCreation()
+    {
+        // Act
+        var keys = MongoContext.BuildEmailOutboxUserTypeIndex().Keys.Render(EmailOutboxRenderArgs());
+
+        // Assert
+        Assert.Equal(new BsonDocument { { "userId", 1 }, { "type", 1 }, { "createdAt", -1 } }, keys);
+    }
+
+    [Fact]
+    public void BuildUserTokenTtlIndex_ShouldExpireTokensSevenDaysAfterExpiresAt()
+    {
+        // Act
+        var index = MongoContext.BuildUserTokenTtlIndex();
+        var keys = index.Keys.Render(UserTokenRenderArgs());
+
+        // Assert — o link vencido ainda é reconhecido como vencido por 7 dias
+        Assert.Equal(TimeSpan.FromDays(7), MongoContext.UserTokenRetentionAfterExpiry);
+        Assert.Equal(TimeSpan.FromDays(7), index.Options.ExpireAfter);
+        Assert.Equal("expiresAt_ttl", index.Options.Name);
+        Assert.Equal(new BsonDocument("expiresAt", 1), keys);
+    }
+
+    [Fact]
+    public void BuildUserTokenHashIndex_ShouldBeUniqueOnTheHash()
+    {
+        // Act
+        var index = MongoContext.BuildUserTokenHashIndex();
+
+        // Assert
+        Assert.True(index.Options.Unique);
+        Assert.Equal("tokenHash_unique", index.Options.Name);
+        Assert.Equal(new BsonDocument("tokenHash", 1), index.Keys.Render(UserTokenRenderArgs()));
+    }
+
+    [Fact]
+    public void BuildUserTokenUserPurposeIndex_ShouldCoverUserAndPurpose()
+    {
+        // Act
+        var keys = MongoContext.BuildUserTokenUserPurposeIndex().Keys.Render(UserTokenRenderArgs());
+
+        // Assert
+        Assert.Equal(new BsonDocument { { "userId", 1 }, { "purpose", 1 } }, keys);
+    }
+
+    private static RenderArgs<MoneyManager.Domain.Entities.UserToken> UserTokenRenderArgs() =>
+        new(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.UserToken>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+
+    private static RenderArgs<MoneyManager.Domain.Entities.EmailOutboxItem> EmailOutboxRenderArgs() =>
+        new(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.EmailOutboxItem>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
 }

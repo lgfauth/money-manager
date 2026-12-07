@@ -7,7 +7,7 @@ The monorepo contains two Next.js applications under `src/Frontends/`:
 | Project | Path | Purpose | Next.js | React |
 |---|---|---|---|---|
 | **MoneyManager.Web** | `src/Frontends/MoneyManager.Web` | User-facing personal finance app (transactions, budgets, accounts, credit cards, reports, settings, PWA) | 16.4.6 | 19.1 |
-| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, user usage, assistant dashboard and settings) | 16.4.6 | 19.2 |
+| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, e-mail templates, premium, user usage, assistant dashboard and settings) | 16.4.6 | 19.2 |
 
 ### Key differences between the two apps
 
@@ -35,11 +35,14 @@ Both apps use the **App Router** (Next.js 13+). There are no `pages/` directorie
 ```
 app/
   (auth)/           ← route group: public pages
-    login/
+    login/          ← "Esqueci minha senha" link; `?senha-redefinida=1` shows the success notice after a password reset
     register/
     account-deleted/
+    confirm-email/  ← e-mail confirmation link (`?token=…`): confirms with or without a session and shows the result per error code
+    forgot-password/ ← asks for the password reset link; always shows the same message (the API never reveals whether the account exists)
+    reset-password/ ← password reset link (`?token=…`): new password with the registration rules, then `/login?senha-redefinida=1`; expired/used/invalid/other-address links offer a new link
   (dashboard)/      ← route group: protected pages (require authentication)
-    layout.tsx      ← client-side auth guard + main shell (sidebar, header, mobile-nav); removes the legacy push service worker
+    layout.tsx      ← client-side auth guard + main shell (sidebar, header, e-mail confirmation banner, mobile-nav); removes the legacy push service worker
     template.tsx
     page.tsx        ← dashboard home
     transactions/
@@ -63,8 +66,8 @@ app/
 components/
   providers.tsx     ← TanStack Query, theme (next-themes), toaster (sonner) and auth hydration
   ui/               ← shadcn/ui primitives (button, dialog, input, etc.)
-  layout/           ← sidebar, header, mobile-nav, whats-new-modal
-  shared/           ← reusable cross-feature components (page-header, empty-state, confirm-dialog, stat-card)
+  layout/           ← sidebar, header, mobile-nav, whats-new-modal, email-confirmation-banner (fixed banner while `emailConfirmed === false`, with resend and days left), email-confirmation-required ("Confirme seu e-mail" screen shown by the dashboard layout instead of the whole shell after a `403 email_not_confirmed`: resend, "Já confirmei", correct the e-mail with the password, sign out; re-checks `/api/auth/me` when the tab becomes visible)
+  shared/           ← reusable cross-feature components (page-header, empty-state, confirm-dialog, stat-card, auth-brand-panel — dark brand panel of the login, register and password recovery pages)
   charts/           ← Recharts wrappers (bar, line, area, pie/donut, tooltip)
   transactions/     ← feature-specific components
   accounts/         ← account-card (includes the "Importar extrato" action) and account-form
@@ -90,17 +93,20 @@ config/
 hooks/
   use-transactions.ts   ← TanStack Query hooks per domain
   use-accounts.ts
-  use-auth.ts
+  use-auth.ts       ← login, register, logout, `useForgotPassword` (no toast; the page shows the API message) and `useResetPassword` (ends a session open in this browser, then goes to `/login?senha-redefinida=1`)
+  use-email-confirmation.ts ← confirm by token (`useConfirmEmail`, no session needed) and resend the link (`useResendEmailConfirmation`, shows the wait time on `429`)
   ...
 i18n/
   config.ts         ← next-intl configuration (locale list, default locale)
   request.ts        ← server-side locale resolution for next-intl
 lib/
-  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); sendWithSessionRefresh/SessionUnauthorizedError and buildAuthenticatedRequest/expireSession for calls outside apiClient
+  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); sendWithSessionRefresh/SessionUnauthorizedError and buildAuthenticatedRequest/expireSession for calls outside apiClient; `reportEmailConfirmationRequired` marks the e-mail confirmation block in the auth-store on `403 email_not_confirmed` (also called by the assistant stream and the receipt upload, which use `fetch` directly)
   session-refresh.ts ← session renewal via POST /api/auth/refresh (one call in flight per tab; refreshSession updates the auth-store token)
   assistant-stream.ts ← SSE reader for the assistant (fetch + ReadableStream, parseSseBlock)
   assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link, history → panel messages (toChatMessages), confirmation card status (pending past `expiresAt` shows as expired), conversation date and 👎 reasons
-  api-errors.ts     ← ApiClientError class + error message extraction
+  api-errors.ts     ← ApiClientError class + error message extraction; `getApiErrorCode` reads the stable `code` of the `ApiErrorResponse` (e.g. `token_expired`)
+  email-confirmation.ts ← days left until the confirmation deadline, the confirmation page texts per error code and `isEmailNotConfirmedResponse` (`403` with `code` `email_not_confirmed`)
+  password-reset.ts ← password recovery texts: reset link errors per code, the `auth` rate-limit message (`429` without body) and the login success param
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
   invoice-import.ts ← invoice import labels, route helper, active statuses, polling interval, date formatting
@@ -110,7 +116,7 @@ lib/
   query-client.ts   ← QueryClient singleton + queryKeys registry
   user-display.ts   ← user name/avatar display helpers
   utils.ts          ← clsx/cn helpers
-  validators.ts     ← Zod schemas
+  validators.ts     ← Zod schemas (`newPasswordRules` mirrors the backend `PasswordRules`: registration, profile password change and password reset)
 stores/
   auth-store.ts     ← Zustand auth state
   breadcrumb-store.ts
@@ -139,6 +145,8 @@ app/
     financial-maintenance/
     audit/
     documents/      ← list + documents/[slug] Markdown editor
+    email-templates/ ← e-mail templates (spec 013): list (type, subject, default/edited, last change and author)
+      [type]/       ← subject + Markdown editor with clickable placeholders, debounced server preview (HTML in a sandboxed iframe and plain text), save errors kept beside the form, test send; 403 shown as "Somente Admin"
     subscriptions/
     user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"
     assistant/
@@ -163,6 +171,7 @@ lib/
   admin-api.ts      ← fetch helpers for the admin API (request, postJson, putJson)
   admin-auth.ts     ← auth token helpers (httpOnly cookie, no JS access)
 types/
+  email-template.ts ← mirrors the DTOs of /api/admin/email-templates
   subscription.ts
   user-activity.ts  ← mirrors the DTOs of GET /api/admin/user-activity
 ```
@@ -553,7 +562,7 @@ export const useMyStore = create<MyState>((set) => ({
 ```
 
 Existing stores:
-- `auth-store.ts` — user, token, isAuthenticated, isHydrated; `login`, `logout`, `hydrate` (renews the session on `401`), `setSessionToken` (token swap after a renewal, without touching the user or preferences)
+- `auth-store.ts` — user (`CurrentUserDto`, including `emailConfirmed` and `emailConfirmationDeadline` from `/api/auth/me`), token, isAuthenticated, isHydrated; `login`, `logout`, `hydrate` (renews the session on `401`), `refreshUser` (re-reads `/api/auth/me` without touching the session or preferences — used after login/register, e-mail confirmation and e-mail change, since the login response has no confirmation status; a confirmed e-mail also clears the block), `emailConfirmationRequired`/`setEmailConfirmationRequired` (set by the api-client on `403 email_not_confirmed`, without logging out or renewing; cleared by login, logout, `hydrate`, a confirmed `refreshUser` and the e-mail correction on the block screen — the dashboard layout then invalidates all queries), `setSessionToken` (token swap after a renewal, without touching the user or preferences)
 - `breadcrumb-store.ts` — page breadcrumb labels
 - `invoice-import-draft-store.ts` — local draft of the invoice import review (selected holders, item selection and edits), per import, persisted in `localStorage` (`mm_invoice_import_drafts`) with zustand `persist`; see "Local drafts of server data" below
 - `statement-import-draft-store.ts` — local draft of the statement import review (item selection and edits), per import and version, persisted in `localStorage` (`mm_statement_import_drafts`); same rules as the invoice drafts (cleared on confirm/discard, when the import leaves `AwaitingReview`, on logout and on another user's login)
@@ -566,7 +575,7 @@ Existing stores:
 
 There are two layers of route protection:
 
-**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only). A protected route opens with either `mm_access_token` or `mm_refresh_token` (the client renews the session); public routes redirect to `/` only with `mm_access_token`:
+**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only). A protected route opens with either `mm_access_token` or `mm_refresh_token` (the client renews the session); public routes redirect to `/` only with `mm_access_token`, except those also listed in `PUBLIC_PATHS_WITH_SESSION` (`/account-deleted`, `/confirm-email`, `/forgot-password`, `/reset-password`), which open with or without a session:
 
 ```typescript
 // middleware.ts already handles cookie-based redirects for same-origin deploys.
@@ -577,6 +586,7 @@ const PUBLIC_PATHS = [
   "/forgot-password",
   "/reset-password",
   "/account-deleted",
+  "/confirm-email",
   "/my-new-public-page",   // ← add here
 ];
 ```

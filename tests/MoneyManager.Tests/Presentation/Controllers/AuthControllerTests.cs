@@ -8,7 +8,9 @@ using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.DTOs.Response;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Validators;
+using MoneyManager.Domain.Entities;
 using MoneyManager.Domain.Enums;
+using MoneyManager.Domain.Exceptions;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Presentation.Controllers;
 using MoneyManager.Tests.Application.Services;
@@ -28,6 +30,8 @@ public class AuthControllerTests
 
     private readonly IAuthService _authService = Substitute.For<IAuthService>();
     private readonly IUserPresenceService _presenceService = Substitute.For<IUserPresenceService>();
+    private readonly IEmailConfirmationService _emailConfirmation = Substitute.For<IEmailConfirmationService>();
+    private readonly IPasswordResetService _passwordReset = Substitute.For<IPasswordResetService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ITokenBlacklistService _blacklist = Substitute.For<ITokenBlacklistService>();
     private readonly ILogger<AuthController> _logger = Substitute.For<ILogger<AuthController>>();
@@ -244,6 +248,235 @@ public class AuthControllerTests
         Assert.Null(warning.GetArguments()[3]);
     }
 
+    // --- Dados da sessão ---
+
+    [Fact]
+    public async Task Me_ShouldReturnConfirmationStateAndCurrentEmailFromTheDatabase()
+    {
+        // Arrange — e-mail trocado depois do login: o do token está desatualizado
+        AuthenticateRequest();
+        var deadline = new DateTime(2026, 12, 14, 15, 0, 0, DateTimeKind.Utc);
+        SetupUser(new User { Id = UserId, Email = "novo@exemplo.com", EmailConfirmationDeadline = deadline });
+
+        // Act
+        var result = await CreateController(_presenceService).Me();
+
+        // Assert
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal("novo@exemplo.com", Property(ok.Value, "Email"));
+        Assert.Equal(false, Property(ok.Value, "EmailConfirmed"));
+        Assert.Equal(deadline, Property(ok.Value, "EmailConfirmationDeadline"));
+    }
+
+    [Fact]
+    public async Task Me_ForExistingUserWithoutDeadline_ShouldReportUnconfirmedWithoutDeadline()
+    {
+        // Arrange
+        AuthenticateRequest();
+        SetupUser(new User { Id = UserId, Email = Email });
+
+        // Act
+        var ok = Assert.IsType<OkObjectResult>(await CreateController(_presenceService).Me());
+
+        // Assert
+        Assert.Equal(false, Property(ok.Value, "EmailConfirmed"));
+        Assert.Null(Property(ok.Value, "EmailConfirmationDeadline"));
+    }
+
+    [Fact]
+    public async Task Me_ForConfirmedUser_ShouldReportConfirmed()
+    {
+        // Arrange
+        AuthenticateRequest();
+        SetupUser(new User { Id = UserId, Email = Email, EmailConfirmedAt = DateTime.UtcNow });
+
+        // Act
+        var ok = Assert.IsType<OkObjectResult>(await CreateController(_presenceService).Me());
+
+        // Assert
+        Assert.Equal(true, Property(ok.Value, "EmailConfirmed"));
+    }
+
+    // --- Confirmação de e-mail ---
+
+    [Fact]
+    public async Task ConfirmEmail_WithToken_ShouldReturnTheServiceResult()
+    {
+        // Arrange
+        _emailConfirmation.ConfirmAsync("token-claro")
+            .Returns(new ConfirmEmailResponseDto { Status = ConfirmEmailStatus.Confirmed });
+
+        // Act
+        var result = await CreateController(_presenceService).ConfirmEmail(new ConfirmEmailRequestDto { Token = "token-claro" });
+
+        // Assert
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(ConfirmEmailStatus.Confirmed, Assert.IsType<ConfirmEmailResponseDto>(ok.Value).Status);
+    }
+
+    [Fact]
+    public async Task ConfirmEmail_WithEmptyToken_ShouldReturn400WithoutCallingTheService()
+    {
+        // Act
+        var result = await CreateController(_presenceService).ConfirmEmail(new ConfirmEmailRequestDto { Token = "" });
+
+        // Assert
+        Assert.Equal(StatusCodes.Status400BadRequest, StatusCode(result));
+        await _emailConfirmation.DidNotReceiveWithAnyArgs().ConfirmAsync(default!);
+    }
+
+    [Fact]
+    public async Task ConfirmEmail_WhenTokenIsRefused_ShouldLetTheMiddlewareAnswerWithTheCode()
+    {
+        // Arrange
+        _emailConfirmation.ConfirmAsync("token-vencido").ThrowsAsync(UserTokenException.Expired());
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            CreateController(_presenceService).ConfirmEmail(new ConfirmEmailRequestDto { Token = "token-vencido" }));
+        Assert.Equal(UserTokenException.ExpiredCode, ex.Code);
+    }
+
+    [Fact]
+    public void ConfirmEmail_ShouldBeAnonymousWithAuthRateLimit()
+    {
+        // Act
+        var method = typeof(AuthController).GetMethod(nameof(AuthController.ConfirmEmail))!;
+
+        // Assert
+        Assert.NotEmpty(method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), false));
+        var rateLimit = Assert.Single(method.GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), false));
+        Assert.Equal("auth", ((Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute)rateLimit).PolicyName);
+    }
+
+    // --- Reenvio da confirmação ---
+
+    [Fact]
+    public async Task ResendConfirmation_ShouldResendForTheSessionUser()
+    {
+        // Arrange
+        AuthenticateRequest();
+        _emailConfirmation.ResendAsync(UserId)
+            .Returns(new ResendEmailConfirmationResponseDto { Status = ResendEmailConfirmationStatus.Sent });
+
+        // Act
+        var result = await CreateController(_presenceService).ResendConfirmation();
+
+        // Assert
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(ResendEmailConfirmationStatus.Sent, Assert.IsType<ResendEmailConfirmationResponseDto>(ok.Value).Status);
+    }
+
+    [Fact]
+    public async Task ResendConfirmation_WithoutUser_ShouldReturn401()
+    {
+        // Act
+        var result = await CreateController(_presenceService).ResendConfirmation();
+
+        // Assert
+        Assert.Equal(StatusCodes.Status401Unauthorized, StatusCode(result));
+        await _emailConfirmation.DidNotReceiveWithAnyArgs().ResendAsync(default!);
+    }
+
+    [Fact]
+    public async Task ResendConfirmation_WhenLimitIsReached_ShouldLetTheMiddlewareAnswer429()
+    {
+        // Arrange
+        AuthenticateRequest();
+        _emailConfirmation.ResendAsync(UserId).ThrowsAsync(new EmailSendLimitException(TimeSpan.FromMinutes(2)));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<EmailSendLimitException>(() => CreateController(_presenceService).ResendConfirmation());
+    }
+
+    // --- Recuperação de senha ---
+
+    [Fact]
+    public async Task ForgotPassword_WithValidEmail_ShouldReturnTheServiceMessage()
+    {
+        // Arrange
+        _passwordReset.RequestAsync(Email)
+            .Returns(new ForgotPasswordResponseDto { Message = PasswordResetService.RequestMessage });
+
+        // Act
+        var result = await CreateController(_presenceService).ForgotPassword(new ForgotPasswordRequestDto { Email = Email });
+
+        // Assert
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(PasswordResetService.RequestMessage, Assert.IsType<ForgotPasswordResponseDto>(ok.Value).Message);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_WithInvalidEmail_ShouldReturn400WithoutCallingTheService()
+    {
+        // Act
+        var result = await CreateController(_presenceService).ForgotPassword(new ForgotPasswordRequestDto { Email = "nao-e-email" });
+
+        // Assert
+        Assert.Equal(StatusCodes.Status400BadRequest, StatusCode(result));
+        await _passwordReset.DidNotReceiveWithAnyArgs().RequestAsync(default!);
+    }
+
+    [Fact]
+    public async Task ResetPassword_WithTokenAndStrongPassword_ShouldResetAndReturn204()
+    {
+        // Act
+        var result = await CreateController(_presenceService).ResetPassword(
+            new ResetPasswordRequestDto { Token = "token-claro", NewPassword = Password });
+
+        // Assert
+        Assert.IsType<NoContentResult>(result);
+        await _passwordReset.Received(1).ResetAsync("token-claro", Password);
+    }
+
+    [Fact]
+    public async Task ResetPassword_WithWeakPassword_ShouldReturn400WithoutCallingTheService()
+    {
+        // Act
+        var result = await CreateController(_presenceService).ResetPassword(
+            new ResetPasswordRequestDto { Token = "token-claro", NewPassword = "fraca" });
+
+        // Assert
+        Assert.Equal(StatusCodes.Status400BadRequest, StatusCode(result));
+        await _passwordReset.DidNotReceiveWithAnyArgs().ResetAsync(default!, default!);
+    }
+
+    [Fact]
+    public async Task ResetPassword_WhenTokenIsRefused_ShouldLetTheMiddlewareAnswerWithTheCode()
+    {
+        // Arrange
+        _passwordReset.ResetAsync("token-usado", Password).ThrowsAsync(UserTokenException.Used());
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            CreateController(_presenceService).ResetPassword(
+                new ResetPasswordRequestDto { Token = "token-usado", NewPassword = Password }));
+        Assert.Equal(UserTokenException.UsedCode, ex.Code);
+    }
+
+    [Theory]
+    [InlineData(nameof(AuthController.ForgotPassword))]
+    [InlineData(nameof(AuthController.ResetPassword))]
+    public void PasswordRecoveryEndpoints_ShouldBeAnonymousWithAuthRateLimit(string methodName)
+    {
+        // Act
+        var method = typeof(AuthController).GetMethod(methodName)!;
+
+        // Assert
+        Assert.NotEmpty(method.GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), false));
+        var rateLimit = Assert.Single(method.GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), false));
+        Assert.Equal("auth", ((Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute)rateLimit).PolicyName);
+    }
+
+    private void SetupUser(User user)
+    {
+        var users = Substitute.For<IUserRepository>();
+        users.GetByIdAsync(user.Id).Returns(user);
+        _unitOfWork.Users.Returns(users);
+    }
+
+    private static object? Property(object? value, string name) => value!.GetType().GetProperty(name)!.GetValue(value);
+
     private void AuthenticateRequest()
     {
         var expiry = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString();
@@ -260,6 +493,11 @@ public class AuthControllerTests
             _authService,
             new RegisterRequestValidator(),
             new LoginRequestValidator(),
+            new ConfirmEmailRequestValidator(),
+            _emailConfirmation,
+            new ForgotPasswordRequestValidator(),
+            new ResetPasswordRequestValidator(),
+            _passwordReset,
             _blacklist,
             _unitOfWork,
             presenceService,

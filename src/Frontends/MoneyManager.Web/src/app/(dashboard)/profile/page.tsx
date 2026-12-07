@@ -62,6 +62,7 @@ export default function ProfilePage() {
   const dataCount = useDataCount();
   const deleteAccount = useDeleteAccount();
   const logout = useAuthStore((s) => s.logout);
+  const emailConfirmed = useAuthStore((s) => s.user?.emailConfirmed);
 
   // Edit mode for personal info
   const [editing, setEditing] = useState(false);
@@ -334,6 +335,12 @@ export default function ProfilePage() {
           <p className="text-sm">
             E-mail atual: <span className="font-medium">{p?.email ?? "—"}</span>
           </p>
+          {emailConfirmed === false && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Ainda não confirmado. Use o link de confirmação enviado a este endereço; o aviso no
+              topo da página permite pedir outro.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -342,7 +349,8 @@ export default function ProfilePage() {
           <DialogHeader>
             <DialogTitle>Alterar E-mail</DialogTitle>
             <DialogDescription>
-              Informe o novo e-mail e sua senha para confirmar.
+              Informe o novo e-mail e sua senha para confirmar. Enviaremos um link de
+              confirmação para o novo endereço e um aviso para o atual.
             </DialogDescription>
           </DialogHeader>
           <form method="post" onSubmit={onEmailSubmit} className="space-y-4">

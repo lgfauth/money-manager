@@ -16,10 +16,12 @@ public interface IUserProfileService
 public class UserProfileService : IUserProfileService
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IEmailConfirmationService _emailConfirmationService;
 
-    public UserProfileService(IUnitOfWork unitOfWork)
+    public UserProfileService(IUnitOfWork unitOfWork, IEmailConfirmationService emailConfirmationService)
     {
         _unitOfWork = unitOfWork;
+        _emailConfirmationService = emailConfirmationService;
     }
 
     public async Task<UserProfileResponseDto> GetProfileAsync(string userId)
@@ -114,10 +116,22 @@ public class UserProfileService : IUserProfileService
         if (existingUser != null && existingUser.Id != userId)
             throw new InvalidOperationException("Email already in use");
 
+        // Só maiúsculas/minúsculas diferentes não é troca de endereço: a confirmação continua valendo
+        var previousEmail = user.Email;
+        var emailChanged = !string.Equals(previousEmail, request.NewEmail, StringComparison.OrdinalIgnoreCase);
+
         user.Email = request.NewEmail;
         user.UpdatedAt = DateTime.UtcNow;
 
+        // Endereço novo precisa ser confirmado, com novo prazo de 7 dias (também para usuários antigos)
+        if (emailChanged)
+            _emailConfirmationService.StartConfirmationPeriod(user);
+
         await _unitOfWork.Users.UpdateAsync(user);
+
+        // Confirmação para o endereço novo e aviso para o antigo; falha não desfaz a troca
+        if (emailChanged)
+            await _emailConfirmationService.QueueForEmailChangeAsync(user, previousEmail);
 
         return new UserProfileResponseDto
         {

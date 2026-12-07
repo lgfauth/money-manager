@@ -29,6 +29,20 @@ export const registerSchema = z
     path: ["confirmPassword"],
   });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("E-mail inválido"),
+});
+
+export const resetPasswordSchema = z
+  .object({
+    newPassword: newPasswordRules,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "As senhas não conferem",
+    path: ["confirmPassword"],
+  });
+
 export const categorySchema = z.object({
   name: z.string().min(1, "Nome obrigatório"),
   type: z.nativeEnum(CategoryType),
@@ -256,6 +270,8 @@ export const assistantFeedbackSchema = z.object({
 
 export type LoginFormData = z.infer<typeof loginSchema>;
 export type RegisterFormData = z.infer<typeof registerSchema>;
+export type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordFormData = z.infer<typeof resetPasswordSchema>;
 export type CategoryFormData = z.infer<typeof categorySchema>;
 export type AccountFormData = z.infer<typeof accountSchema>;
 export type TransactionFormData = z.infer<typeof transactionSchema>;

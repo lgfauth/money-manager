@@ -14,4 +14,7 @@ public interface IUserRepository : IRepository<User>
 
     // Identificadores de todos os usuários existentes (inclusive com IsDeleted), só com o _id
     Task<IReadOnlyList<string>> GetAllIdsAsync();
+
+    // Marca o e-mail como confirmado só se o e-mail da conta ainda for o informado; devolve se marcou
+    Task<bool> MarkEmailConfirmedAsync(string userId, string email, DateTime confirmedAtUtc);
 }

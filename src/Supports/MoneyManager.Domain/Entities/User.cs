@@ -49,6 +49,19 @@ public class User
     [BsonIgnoreIfNull]
     public string? TermsVersion { get; set; }
 
+    /// <summary>Quando o e-mail atual foi confirmado; vazio enquanto não confirmado.</summary>
+    [BsonElement("emailConfirmedAt")]
+    [BsonIgnoreIfNull]
+    public DateTime? EmailConfirmedAt { get; set; }
+
+    /// <summary>
+    /// Prazo para confirmar o e-mail (cadastro ou troca de e-mail + 7 dias). Vazio nos usuários
+    /// cadastrados antes da confirmação de e-mail existir, que nunca são bloqueados por ela.
+    /// </summary>
+    [BsonElement("emailConfirmationDeadline")]
+    [BsonIgnoreIfNull]
+    public DateTime? EmailConfirmationDeadline { get; set; }
+
     [BsonElement("isDeleted")]
     public bool IsDeleted { get; set; }
 

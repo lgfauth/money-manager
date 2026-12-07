@@ -12,7 +12,7 @@ The .NET solution (`MoneyManager.sln`) is organized into four project groups und
 | `src/Supports/MoneyManager.Application` | Class Library (.NET 10) | Application services, DTOs, FluentValidation validators |
 | `src/Supports/MoneyManager.Infrastructure` | Class Library (.NET 10) | MongoDB context, migrations and repositories, JWT token service, AES encryption, AI receipt analysis, Banco MCP (Open Finance) client, EfiBank payment gateway, process log store, worker command queue |
 | `src/Supports/MoneyManager.Observability` | Class Library (.NET 10) | Structured process logging (`IProcessLogger`, `ProcessLogger`, `IProcessLogStore`) |
-| `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration |
+| `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration, e-mail outbox |
 | `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services and Presentation controllers |
 | `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 34 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
 
@@ -82,6 +82,9 @@ private static int DetermineStatusCode(Exception exception) => exception switch
     AssistantConsentRequiredException => StatusCodes.Status428PreconditionRequired, // distinto do 403 de premium
     AssistantQuotaExceededException => StatusCodes.Status429TooManyRequests,
     AssistantQuestionInProgressException => StatusCodes.Status409Conflict,
+    AssistantActionConflictException => StatusCodes.Status409Conflict,
+    UserTokenException          => StatusCodes.Status400BadRequest,   // code: token_invalid, token_expired...
+    EmailSendLimitException     => StatusCodes.Status429TooManyRequests, // code + retryAfterSeconds + Retry-After
     _                           => StatusCodes.Status500InternalServerError
 };
 ```
@@ -113,8 +116,15 @@ public sealed class ApiErrorResponse
     public string Path { get; init; } = string.Empty;
     public DateTime TimestampUtc { get; init; } = DateTime.UtcNow;
     public string? Details { get; init; }  // only in Development
+    public string? Code { get; init; }     // stable reason for the frontend (e.g. "token_expired"); null otherwise
+    public int? RetryAfterSeconds { get; init; } // wait time on limit errors (429); null otherwise
 }
 ```
+
+When the frontend must tell reasons apart for the same status, give the exception a stable code and
+map it in `ExceptionHandlingMiddleware.HandleExceptionAsync` (it calls
+`ApiErrorResponseFactory.CreateWithCode`), as `UserTokenException.Code` and
+`EmailSendLimitException` do. Codes are snake_case English constants on the exception class.
 
 ---
 
@@ -538,6 +548,90 @@ services.AddHostedService<MyJobWorker>();
 > The worker starts and finishes the process log around the processor call so the
 > execution appears in `worker_process_logs`.
 
+### 3.4.1 Sending E-mail (Outbox Queue)
+
+APIs never talk to the e-mail provider. A feature that sends e-mail writes an item to the
+`email_outbox` queue, and the `EmailOutboxWorker` sends it (`EmailOutboxProcessingService`, with
+the atomic claim of `EmailOutboxRepository.ClaimNextDueAsync`, growing retry delays and the
+definitive failure after `EmailOutbox:MaxAttempts`).
+
+```csharp
+// In an Application service (inject IEmailOutboxService)
+await _emailOutboxService.EnqueueAsync(
+    EmailType.PasswordChanged,
+    user.Id,
+    user.Email,
+    new Dictionary<string, string>
+    {
+        [EmailTemplateCatalog.Name] = user.Name,
+        [EmailTemplateCatalog.Email] = user.Email,
+    });
+```
+
+- Only the placeholders allowed for the type are stored; values are HTML-escaped when the Worker
+  renders the e-mail (`EmailRenderer`), so pass plain text, never HTML.
+- A new kind of e-mail needs a value in `EmailType` and a definition in `EmailTemplateCatalog`
+  (allowed and required placeholders, default subject and body in Markdown, HTML and text, and
+  sample values). The catalog tests check that the defaults use only allowed placeholders and
+  contain the required ones. The Backoffice seeder then creates its row in `email_templates` and
+  the admin can edit it; the validator and the Backoffice page read the placeholders from the
+  catalog, so nothing else changes.
+- The Worker renders with the template stored in `email_templates` (edited in the Backoffice),
+  falling back to the catalog default (`EmailTemplateCatalog.ContentOrDefault`). Only the
+  Backoffice API converts Markdown (Markdig, in `EmailTemplateMarkdownConverter`); the Application
+  and the Worker only replace placeholders in the stored HTML and text.
+- The provider is `IEmailSender` (`LogEmailSender` or `ResendEmailSender`, chosen by
+  `Email:Provider` in `AddEmailSender`). It returns `EmailSendResult` (sent, transient or
+  permanent failure) instead of throwing; the processor decides whether to retry.
+- Placeholder values (which may hold a link with a token) are erased from the item after it is
+  sent or definitively fails, and items expire 30 days after creation (TTL index).
+- Never log the recipient address, the token, the subject or the body: logs and process steps carry
+  only the e-mail type, the outbox item id and the user id.
+
+### 3.4.2 One-Time Tokens in E-mail Links
+
+Links that prove ownership of an e-mail address (confirmation, password reset) use
+`IUserTokenService` and the `user_tokens` collection. Never store or log the token itself.
+
+```csharp
+// Issue: invalidates the user's previous tokens of the purpose and returns the plain token
+var rawToken = await _userTokenService.IssueAsync(
+    user.Id, UserTokenPurpose.EmailConfirmation, user.Email, TimeSpan.FromDays(7));
+// ...build the link with it and enqueue the e-mail (section 3.4.1)
+
+// Use: find by hash, check the owner, then consume atomically
+var token = await _userTokenService.FindAsync(request.Token, UserTokenPurpose.EmailConfirmation)
+    ?? throw UserTokenException.Invalid();
+// ...load the user; refuse with UserTokenException.EmailMismatch() if token.Email is not the account e-mail
+await _userTokenService.ConsumeAsync(token); // throws Used / Invalid / Expired
+```
+
+- The token is 32 random bytes in Base64Url; the database keeps only its SHA-256
+  (`UserTokenService.Hash`, unique index on `tokenHash`).
+- Consumption is a conditional update (`TryConsumeAsync`: not used, not invalidated, not expired),
+  so two requests with the same link never both succeed.
+- Invalidation sets `InvalidatedAt` and keeps the document; the TTL index removes tokens 7 days
+  after `expiresAt`, so an old link is still reported as expired instead of invalid.
+- User-requested sends are rate limited by `EmailSendLimits.GetRetryAfter` over the user's
+  `email_outbox` items of the same type; refuse with `EmailSendLimitException(retryAfter)`.
+- Endpoints that take an e-mail address without a session (password reset request) must not reveal
+  whether the account exists: same response, same status and a minimum response time
+  (`PasswordResetService.RequestAsync` pads with `Task.Delay(remaining, timeProvider)`), and the
+  rate limit is logged instead of returned.
+- Anything that confirms the e-mail or gives a new confirmation deadline (confirmation link,
+  e-mail change, password reset) must call `IEmailConfirmationEnforcementService.Forget(userId)`,
+  so a user blocked for an unconfirmed e-mail is released on the next request (the block state is
+  cached for 60 s per user).
+
+**Blocked users and new endpoints.** With `EmailConfirmation:EnforceAfterDeadline` on,
+`EmailConfirmationEnforcementMiddleware` (after `UseAuthentication`) answers `403` with `code`
+`email_not_confirmed` to every authenticated request to an `[Authorize]` endpoint from a user past
+the confirmation deadline. Anonymous endpoints pass. A new endpoint needed to get out of that state
+(session, resend/confirm, e-mail change, account deletion) gets `[AllowUnconfirmedEmail]`
+(`Middlewares/AllowUnconfirmedEmailAttribute.cs`) and must be added to the list checked by
+`EmailConfirmationEnforcementMiddlewareTests.AllowUnconfirmedEmail_ShouldBeOnlyOnTheExceptionRoutes`;
+any other endpoint needs nothing.
+
 ### 3.5 Adding a New Domain Entity
 
 ```csharp
@@ -599,6 +693,16 @@ public class CreateMyEntityValidator : AbstractValidator<CreateMyEntityRequestDt
             .MaximumLength(100).WithMessage("Name cannot exceed 100 characters");
     }
 }
+```
+
+New-password rules (length, uppercase, digit, special character) are shared through
+`PasswordRules.MustBeStrongPassword()` — used by registration, profile password change and password
+reset. Keep `NotEmpty` in each validator with the field's own message:
+
+```csharp
+RuleFor(x => x.NewPassword)
+    .NotEmpty().WithMessage("Nova senha obrigatória")
+    .MustBeStrongPassword();
 ```
 
 In the controller, invoke the validator explicitly — **do not rely on `[ApiController]` automatic model validation**:

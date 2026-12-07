@@ -1,7 +1,11 @@
 ﻿"use client";
 
 import { useRef, useState } from "react";
-import { SessionUnauthorizedError, sendWithSessionRefresh } from "@/lib/api-client";
+import {
+  reportEmailConfirmationRequired,
+  SessionUnauthorizedError,
+  sendWithSessionRefresh,
+} from "@/lib/api-client";
 import type { ReceiptAnalysisResult } from "@/types/receipt";
 
 type ReceiptAnalysisStatus = "idle" | "analyzing" | "success" | "error";
@@ -110,6 +114,7 @@ export function useReceiptAnalysis() {
         let message = "Não foi possível ler o comprovante. Tente uma foto mais nítida.";
         try {
           const parsed = JSON.parse(body);
+          reportEmailConfirmationRequired(response.status, parsed);
           if (parsed?.message) message = parsed.message;
         } catch {
           // manter mensagem padrão

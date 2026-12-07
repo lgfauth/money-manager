@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
 using MoneyManager.Presentation.Extensions;
+using MoneyManager.Presentation.Middlewares;
 
 namespace MoneyManager.Presentation.Controllers;
 
@@ -31,6 +32,7 @@ public class AccountDeletionController : ControllerBase
 
     [HttpGet("data-count")]
     [Authorize]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> GetDataCount()
     {
         var userId = HttpContext.GetUserId();
@@ -49,6 +51,7 @@ public class AccountDeletionController : ControllerBase
 
     [HttpPost("delete-account")]
     [Authorize]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountRequestDto request)
     {
         var userId = HttpContext.GetUserId();

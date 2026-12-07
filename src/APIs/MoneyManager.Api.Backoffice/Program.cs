@@ -67,6 +67,12 @@ builder.Services.AddScoped<IValidator<AssistantAdminMessageListRequestDto>, Assi
 // Uso dos usuários (especificação 012): presença, faixas de inatividade e resumo
 builder.Services.AddScoped<IUserActivityAdminService, UserActivityAdminService>();
 builder.Services.AddScoped<IValidator<UserActivityListRequestDto>, UserActivityListRequestValidator>();
+// Templates de e-mail (especificação 013): edição, pré-visualização e envio de teste pela fila
+builder.Services.AddScoped<IEmailOutboxService, EmailOutboxService>();
+builder.Services.AddScoped<IEmailTemplateAdminService, EmailTemplateAdminService>();
+builder.Services.AddScoped<IValidator<EmailTemplateUpdateRequestDto>, EmailTemplateUpdateValidator>();
+builder.Services.AddScoped<IValidator<EmailTemplateSendTestRequestDto>, EmailTemplateSendTestValidator>();
+builder.Services.AddSingleton<MoneyManager.Api.Administration.Services.EmailTemplateSeeder>();
 
 var adminIssuer = builder.Configuration["AdminAuth:Issuer"] ?? "MoneyManager.Admin";
 var adminAudience = builder.Configuration["AdminAuth:Audience"] ?? "MoneyManager.Admin.Users";
@@ -229,6 +235,9 @@ app.MapGet("/", () => Results.Ok(new { status = "healthy" }));
 // Seed legal documents on startup
 var documentSeeder = app.Services.GetRequiredService<MoneyManager.Api.Administration.Services.DocumentSeeder>();
 await documentSeeder.SeedAsync();
+
+// Templates de e-mail padrão que ainda não existirem
+await app.Services.GetRequiredService<MoneyManager.Api.Administration.Services.EmailTemplateSeeder>().SeedAsync();
 
 app.Run();
 

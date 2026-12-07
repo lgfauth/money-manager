@@ -288,6 +288,12 @@
   transition: background 0.15s ease;
 }
 
+a.btn-login {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
 .btn-login:hover {
   background: #00A376;
 }
@@ -308,6 +314,87 @@
   color: #00A376;
   font-weight: 500;
   text-decoration: none;
+}
+
+.login-forgot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.login-forgot a,
+.login-text-link {
+  color: #00A376;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.login-forgot a:hover,
+.login-text-link:hover,
+.login-register a:hover {
+  text-decoration: underline;
+}
+
+.login-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border-radius: 9px;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.login-notice svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.login-notice-success {
+  background: #E6F9F3;
+  border: 1px solid #B3EBDA;
+  color: #0A5C45;
+}
+
+.login-notice-warning {
+  background: #FFF7E6;
+  border: 1px solid #FBDFA6;
+  color: #7A4D00;
+}
+
+.login-notice-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.btn-login-secondary {
+  display: block;
+  width: 100%;
+  background: #ffffff;
+  color: #1A2333;
+  border: 1px solid #E2E5EA;
+  border-radius: 9px;
+  padding: 12px;
+  font-size: 15px;
+  font-weight: 500;
+  font-family: var(--font-sans), "DM Sans", sans-serif;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  margin-top: 8px;
+  transition: background 0.15s ease;
+}
+
+.btn-login-secondary:hover {
+  background: #F7F8FA;
+}
+
+.btn-login-secondary:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
 }
 
 @media (max-width: 768px) {

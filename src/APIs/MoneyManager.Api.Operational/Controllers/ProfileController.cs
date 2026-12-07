@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
 using MoneyManager.Presentation.Extensions;
+using MoneyManager.Presentation.Middlewares;
 
 namespace MoneyManager.Presentation.Controllers;
 
@@ -27,6 +28,7 @@ public class ProfileController : ControllerBase
     }
 
     [HttpGet]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> GetProfile()
     {
         var userId = HttpContext.GetUserId();
@@ -55,6 +57,7 @@ public class ProfileController : ControllerBase
     }
 
     [HttpPost("update-email")]
+    [AllowUnconfirmedEmail]
     public async Task<IActionResult> UpdateEmail([FromBody] UpdateEmailRequestDto request)
     {
         var validation = await _updateEmailValidator.ValidateAsync(request);
