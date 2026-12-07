@@ -489,3 +489,24 @@ a {
   grid-template-columns: minmax(140px, max-content) 1fr;
   gap: 6px 16px;
 }
+
+/* Uso dos usuários: tempo sem acesso por faixa e "sem registro" (não é inatividade) */
+.status-pill.inactive-30 {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.status-pill.inactive-45 {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.status-pill.no-record {
+  border: 1px dashed #94a3b8;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.row-no-record td {
+  background: #f8fafc;
+}

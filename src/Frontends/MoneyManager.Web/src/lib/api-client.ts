@@ -1,5 +1,6 @@
 import { useAuthStore } from "@/stores/auth-store";
 import { createApiClientError } from "@/lib/api-errors";
+import { refreshSession } from "@/lib/session-refresh";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
@@ -37,10 +38,55 @@ interface PostBehavior {
   keepSessionOnUnauthorized?: boolean;
 }
 
-async function fetchWithAuth<T>(
+/** 401 de sessão expirada: quem envia lança este erro para {@link sendWithSessionRefresh} renovar. */
+export class SessionUnauthorizedError extends Error {
+  constructor() {
+    super("Sessao expirada");
+    this.name = "SessionUnauthorizedError";
+  }
+}
+
+// Endpoints de autenticação não renovam: o 401 deles não é de sessão vencida (e evita ciclo)
+const PATHS_WITHOUT_REFRESH = ["/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout"];
+
+/**
+ * Envia a requisição e, se ela lançar {@link SessionUnauthorizedError}, renova a sessão e repete
+ * uma única vez. Se a renovação falhar ou a repetição voltar 401, encerra a sessão como antes.
+ * `send` deve ler o token do auth-store a cada chamada, para a repetição usar o token novo.
+ */
+export async function sendWithSessionRefresh<T>(send: () => Promise<T>, path?: string): Promise<T> {
+  const tokenBeforeSend = useAuthStore.getState().token;
+  try {
+    return await send();
+  } catch (error) {
+    if (!(error instanceof SessionUnauthorizedError)) throw error;
+    if (path && PATHS_WITHOUT_REFRESH.some((p) => path.startsWith(p))) expireSession();
+
+    // Se outra requisição já renovou enquanto esta estava em andamento, só repete
+    const alreadyRefreshed = useAuthStore.getState().token !== tokenBeforeSend;
+    if (!alreadyRefreshed && !(await refreshSession())) expireSession();
+  }
+
+  try {
+    return await send();
+  } catch (error) {
+    if (error instanceof SessionUnauthorizedError) expireSession();
+    throw error;
+  }
+}
+
+function fetchWithAuth<T>(
   path: string,
   options: RequestInit = {},
   behavior: PostBehavior = {}
+): Promise<T> {
+  return sendWithSessionRefresh(() => fetchOnce<T>(path, options, behavior), path);
+}
+
+async function fetchOnce<T>(
+  path: string,
+  options: RequestInit,
+  behavior: PostBehavior
 ): Promise<T> {
   // Inclui Bearer token quando disponível — necessário para browsers que bloqueiam
   // cookies cross-origin (ex: Safari iOS com ITP ativado)
@@ -65,11 +111,7 @@ async function fetchWithAuth<T>(
   const isRejectedPassword = behavior.keepSessionOnUnauthorized && body !== null;
 
   if (res.status === 401 && !isRejectedPassword) {
-    useAuthStore.getState().logout();
-    if (typeof window !== "undefined") {
-      window.location.href = "/login";
-    }
-    throw createApiClientError(401, "Sessao expirada. Faca login novamente.");
+    throw new SessionUnauthorizedError();
   }
 
   if (!res.ok) {
@@ -122,17 +164,13 @@ export const apiClient = {
       behavior
     ),
 
-  postForm: <T>(path: string, formData: FormData) => {
-    return fetch(`${API_URL}${path}`, {
+  postForm: <T>(path: string, formData: FormData) =>
+    sendWithSessionRefresh(() => fetch(`${API_URL}${path}`, {
       method: "POST",
       credentials: "include",
       body: formData,
     }).then(async (res) => {
-      if (res.status === 401) {
-        useAuthStore.getState().logout();
-        if (typeof window !== "undefined") window.location.href = "/login";
-        throw createApiClientError(401, "Sessao expirada. Faca login novamente.");
-      }
+      if (res.status === 401) throw new SessionUnauthorizedError();
 
       const body = await parseResponseBody(res);
 
@@ -141,8 +179,7 @@ export const apiClient = {
       }
 
       return body as T;
-    });
-  },
+    }), path),
 
   put: <T>(path: string, body?: unknown) =>
     fetchWithAuth<T>(path, {

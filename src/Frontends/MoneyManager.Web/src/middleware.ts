@@ -44,9 +44,11 @@ export function middleware(request: NextRequest) {
   }
 
   const hasToken = !!request.cookies.get("mm_access_token")?.value;
+  // O cookie de acesso vence em 1 hora; com o de renovação, a página abre e o cliente renova a sessão
+  const canRefresh = !!request.cookies.get("mm_refresh_token")?.value;
 
   // Redireciona para login se não autenticado em rota protegida
-  if (!isPublicPath && !hasToken) {
+  if (!isPublicPath && !hasToken && !canRefresh) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("returnUrl", pathname);
     return NextResponse.redirect(loginUrl);

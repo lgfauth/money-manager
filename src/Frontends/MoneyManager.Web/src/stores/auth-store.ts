@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useMoneyPrivacyStore } from "@/stores/money-privacy-store";
 import { useInvoiceImportDraftStore } from "@/stores/invoice-import-draft-store";
 import { useStatementImportDraftStore } from "@/stores/statement-import-draft-store";
+import { requestSessionRefresh } from "@/lib/session-refresh";
 
 interface DecodedUser {
   id: string;
@@ -18,6 +19,8 @@ interface AuthState {
   login: (user: DecodedUser, token?: string) => void;
   logout: () => void;
   hydrate: () => Promise<void>;
+  // Troca o token da sessão depois de uma renovação, sem mexer no usuário nem nas preferências
+  setSessionToken: (token: string | null) => void;
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
@@ -74,26 +77,43 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ user: null, token: null, isAuthenticated: false });
   },
 
+  setSessionToken: (token: string | null) => {
+    if (token) writeSessionToken(token);
+    else clearSessionToken();
+    set({ token });
+  },
+
   hydrate: async () => {
     // Recupera o token da sessão (persiste durante a navegação na mesma aba)
-    const sessionToken = readSessionToken();
+    let token = readSessionToken();
 
-    const headers: HeadersInit = {};
-    if (sessionToken) {
-      headers["Authorization"] = `Bearer ${sessionToken}`;
-    }
+    const fetchMe = (bearer: string | null) =>
+      fetch(`${API_URL}/api/auth/me`, {
+        credentials: "include",
+        headers: bearer ? { Authorization: `Bearer ${bearer}` } : {},
+      });
 
     try {
-      const res = await fetch(`${API_URL}/api/auth/me`, {
-        credentials: "include",
-        headers,
-      });
+      let res = await fetchMe(token);
+
+      // Access token vencido (ou nova aba depois do vencimento): renova pelo cookie de renovação
+      // e consulta de novo, antes de encerrar a sessão
+      if (res.status === 401) {
+        const refreshed = await requestSessionRefresh();
+        if (refreshed) {
+          token = refreshed.token;
+          res = await fetchMe(token);
+        }
+      }
+
       if (res.ok) {
         const user: DecodedUser = await res.json();
+        if (token) writeSessionToken(token);
+        else clearSessionToken();
         useMoneyPrivacyStore.getState().setHideMoneyValues(true);
         useInvoiceImportDraftStore.getState().ensureOwner(user.id);
         useStatementImportDraftStore.getState().ensureOwner(user.id);
-        set({ user, token: sessionToken, isAuthenticated: true, isHydrated: true });
+        set({ user, token, isAuthenticated: true, isHydrated: true });
       } else {
         clearSessionToken();
         useMoneyPrivacyStore.getState().setHideMoneyValues(true);

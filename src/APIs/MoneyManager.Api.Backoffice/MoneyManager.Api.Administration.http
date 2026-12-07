@@ -4,3 +4,24 @@ GET {{MoneyManager.Api.Administration_HostAddress}}/weatherforecast/
 Accept: application/json
 
 ###
+
+# Uso dos usuários (especificação 012). Obtenha o token em POST /api/auth/login.
+@adminToken = cole-aqui-o-token
+
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity?range=all&page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity?range=over60&search=gmail
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity?range=noRecord
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###

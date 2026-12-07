@@ -2,6 +2,7 @@
 
 import { clearAdminToken, getAdminToken } from "@/lib/admin-auth";
 import type { AdminUserSubscriptionDto } from "@/types/subscription";
+import type { UserActivityFilters, UserActivityListResponseDto } from "@/types/user-activity";
 
 const rawApiUrl = process.env.NEXT_PUBLIC_ADMIN_API_URL?.trim();
 const API_URL = rawApiUrl && !rawApiUrl.includes("__NEXT_PUBLIC_ADMIN_API_URL_PLACEHOLDER__")
@@ -494,6 +495,20 @@ export async function revokePremium(userId: string): Promise<AdminUserSubscripti
     `/api/admin/subscriptions/${encodeURIComponent(userId)}/revoke`,
     {},
   );
+}
+
+// ── Uso dos usuários ──────────────────────────────────────────────────────────
+
+// Listagem paginada no servidor, com resumo (qualquer papel). A busca vazia é omitida.
+export async function getUserActivity(
+  filters: UserActivityFilters,
+  page: number,
+  pageSize = 20,
+): Promise<UserActivityListResponseDto> {
+  const params = new URLSearchParams({ range: filters.range, page: String(page), pageSize: String(pageSize) });
+  const search = filters.search?.trim();
+  if (search) params.set("search", search);
+  return request<UserActivityListResponseDto>(`/api/admin/user-activity?${params.toString()}`);
 }
 
 // ── Assistente financeiro ─────────────────────────────────────────────────────

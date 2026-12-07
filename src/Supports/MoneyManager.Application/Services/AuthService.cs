@@ -12,6 +12,9 @@ public interface IAuthService
     Task<AuthResponseDto> RegisterAsync(RegisterRequestDto request);
     Task<AuthResponseDto> LoginAsync(LoginRequestDto request);
     Task<AuthResponseDto> RefreshTokenAsync(string refreshToken);
+
+    /// <summary>Limpa o refresh token do usuário, para que a sessão não seja renovada após o logout.</summary>
+    Task RevokeRefreshTokenAsync(string userId);
 }
 
 public class AuthService : IAuthService
@@ -112,13 +115,10 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponseDto> RefreshTokenAsync(string refreshToken)
     {
-        var users = await _unitOfWork.Users.GetAllAsync();
-        var user = users.FirstOrDefault(u =>
-            u.RefreshToken == refreshToken &&
-            u.RefreshTokenExpiry > DateTime.UtcNow &&
-            !u.IsDeleted);
+        // Busca só o dono do token (índice parcial), sem carregar todos os usuários
+        var user = await _unitOfWork.Users.GetByRefreshTokenAsync(refreshToken);
 
-        if (user == null)
+        if (user == null || user.RefreshToken != refreshToken || !(user.RefreshTokenExpiry > DateTime.UtcNow) || user.IsDeleted)
             throw new UnauthorizedAccessException("Refresh token inválido ou expirado");
 
         var subscriptionClaims = await BuildSubscriptionClaimsAsync(user.Id);
@@ -137,6 +137,17 @@ public class AuthService : IAuthService
             Token = newAccessToken,
             RefreshToken = newRefreshToken
         };
+    }
+
+    public async Task RevokeRefreshTokenAsync(string userId)
+    {
+        var user = await _unitOfWork.Users.GetByIdAsync(userId);
+        if (user == null || (user.RefreshToken == null && user.RefreshTokenExpiry == null))
+            return;
+
+        user.RefreshToken = null;
+        user.RefreshTokenExpiry = null;
+        await _unitOfWork.Users.UpdateAsync(user);
     }
 
     private async Task<IEnumerable<Claim>> BuildSubscriptionClaimsAsync(string userId)

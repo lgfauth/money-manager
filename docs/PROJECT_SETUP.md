@@ -210,9 +210,9 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 
 - `POST /api/auth/register` - Registrar novo usuário
 - `POST /api/auth/login` - Login (token JWT em cookie httpOnly)
-- `POST /api/auth/refresh` - Renovar token
+- `POST /api/auth/refresh` - Renovar a sessão pelo cookie `mm_refresh_token` (rotaciona os cookies e devolve o novo access token também no corpo, em `token`; registra o acesso na presença). `401` sem cookie ou com token inválido, expirado, de usuário excluído ou anterior ao logout
 - `GET /api/auth/me` - Usuário autenticado
-- `POST /api/auth/logout` - Logout (revoga o token)
+- `POST /api/auth/logout` - Logout (revoga o access token, invalida o refresh token e remove os cookies)
 
 ### Categorias, Contas e Transações
 
@@ -267,6 +267,10 @@ A lista completa está no Swagger (em `Development`). Alguns exemplos:
 - `POST /api/assistant/actions/{id}/cancel` - Cancela a proposta; nada é gravado (`409` se já foi confirmada)
 - `POST /api/assistant/messages/{id}/feedback` - Avalia uma resposta (`{ "rating": "up" | "down", "reason": "wrong" | "misunderstood" | "slow" | "other", "comment": "..." }`); uma nova avaliação substitui a anterior
 - As rotas de conversas e avaliação exigem premium (`403`) e devolvem `404` para conversa ou mensagem inexistente, excluída ou de outro usuário
+
+### Backoffice — Uso dos usuários (API de Backoffice, porta 5243)
+
+- `GET /api/admin/user-activity?range&search&page&pageSize` - Uso dos usuários não excluídos, paginado no servidor (qualquer papel): nome, e-mail, cadastro, plano, contadores de login e de dias com acesso, último login, último acesso, plataforma e dias sem acesso. `range` `all` (padrão), `last30`, `30to45`, `45to60`, `over60` ou `noRecord`; `search` por parte do nome ou do e-mail (até 100 caracteres); `pageSize` de 1 a 100. Ordem: mais tempo sem acesso primeiro, sem registro no fim. Traz `summary` (total, acessos em 7 e 30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro; considera a busca, não a faixa) e `noRecordSince` (data do registro de presença mais antigo). `400` para faixa, página ou tamanho inválidos
 
 ### Backoffice — Assistente (API de Backoffice, porta 5243)
 

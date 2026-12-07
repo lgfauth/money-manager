@@ -31,6 +31,7 @@ public class AccountDeletionServiceTests
     private readonly IMonthlySnapshotRepository _monthlySnapshotRepo;
     private readonly ISubscriptionRepository _subscriptionRepo;
     private readonly IRepository<UserReport> _userReportRepo;
+    private readonly IUserPresenceRepository _userPresenceRepo;
     private readonly IAssistantPendingActionRepository _assistantPendingActionRepo;
     private readonly IAssistantMessageRepository _assistantMessageRepo;
     private readonly IAssistantConversationRepository _assistantConversationRepo;
@@ -38,7 +39,7 @@ public class AccountDeletionServiceTests
     private readonly IEncryptionService _encryptionService;
     private readonly AccountDeletionService _service;
 
-    // Repositórios na ordem de exclusão esperada (definições 008, 009 e 011), com o nome da coleção
+    // Repositórios na ordem de exclusão esperada (definições 008, 009, 011 e 012), com o nome da coleção
     private readonly IReadOnlyList<(string CollectionName, object Repository)> _repositoriesInDeletionOrder;
 
     private const string UserId = "user-abc";
@@ -72,6 +73,7 @@ public class AccountDeletionServiceTests
         _monthlySnapshotRepo = Substitute.For<IMonthlySnapshotRepository>();
         _subscriptionRepo = Substitute.For<ISubscriptionRepository>();
         _userReportRepo = Substitute.For<IRepository<UserReport>>();
+        _userPresenceRepo = Substitute.For<IUserPresenceRepository>();
         _assistantPendingActionRepo = Substitute.For<IAssistantPendingActionRepository>();
         _assistantMessageRepo = Substitute.For<IAssistantMessageRepository>();
         _assistantConversationRepo = Substitute.For<IAssistantConversationRepository>();
@@ -96,6 +98,7 @@ public class AccountDeletionServiceTests
         _unitOfWork.MonthlySnapshots.Returns(_monthlySnapshotRepo);
         _unitOfWork.Subscriptions.Returns(_subscriptionRepo);
         _unitOfWork.UserReports.Returns(_userReportRepo);
+        _unitOfWork.UserPresences.Returns(_userPresenceRepo);
         _unitOfWork.AssistantPendingActions.Returns(_assistantPendingActionRepo);
         _unitOfWork.AssistantMessages.Returns(_assistantMessageRepo);
         _unitOfWork.AssistantConversations.Returns(_assistantConversationRepo);
@@ -121,6 +124,7 @@ public class AccountDeletionServiceTests
             ("monthly_snapshots", _monthlySnapshotRepo),
             ("subscriptions", _subscriptionRepo),
             ("user_reports", _userReportRepo),
+            ("user_presences", _userPresenceRepo),
             ("assistant_pending_actions", _assistantPendingActionRepo),
             ("assistant_messages", _assistantMessageRepo),
             ("assistant_conversations", _assistantConversationRepo),
@@ -149,7 +153,7 @@ public class AccountDeletionServiceTests
     [Fact]
     public async Task GetUserDataCountAsync_ShouldReturnSumOfCountsOfAllCollections()
     {
-        // Arrange — valor diferente por coleção (1, 2, ..., 22)
+        // Arrange — valor diferente por coleção (1, 2, ..., 23)
         long expected = 0;
         for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
         {
@@ -162,9 +166,9 @@ public class AccountDeletionServiceTests
         var total = await _service.GetUserDataCountAsync(UserId);
 
         // Assert
-        Assert.Equal(22, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(23, _repositoriesInDeletionOrder.Count);
         Assert.Equal(expected, total);
-        Assert.Equal(253, total);
+        Assert.Equal(276, total);
     }
 
     [Theory]
@@ -238,7 +242,7 @@ public class AccountDeletionServiceTests
 
         // Assert
         Assert.True(result);
-        Assert.Equal(22, _repositoriesInDeletionOrder.Count);
+        Assert.Equal(23, _repositoriesInDeletionOrder.Count);
         foreach (var (collectionName, repository) in _repositoriesInDeletionOrder)
         {
             Assert.True(DeleteCalls(repository) == 1, $"A coleção {collectionName} deveria ser apagada uma vez.");
@@ -291,6 +295,7 @@ public class AccountDeletionServiceTests
             _monthlySnapshotRepo.DeleteManyByUserIdAsync(UserId);
             _subscriptionRepo.DeleteManyByUserIdAsync(UserId);
             _userReportRepo.DeleteManyByUserIdAsync(UserId);
+            _userPresenceRepo.DeleteManyByUserIdAsync(UserId);
             _userRepo.DeleteAsync(UserId);
         });
     }

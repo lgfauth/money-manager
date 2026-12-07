@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, SessionUnauthorizedError, sendWithSessionRefresh } from "@/lib/api-client";
 import { ApiClientError, createApiClientError, getApiErrorMessage } from "@/lib/api-errors";
 import { useAuthStore } from "@/stores/auth-store";
 import { useStatementImportDraftStore } from "@/stores/statement-import-draft-store";
@@ -179,11 +179,8 @@ function uploadStatementImport(
     xhr.onload = () => {
       const body = parseXhrBody(xhr);
       if (xhr.status === 401) {
-        useAuthStore.getState().logout();
-        // Fora de componente (sem router), mesmo tratamento de sessão expirada do apiClient
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.href = "/login";
-        reject(createApiClientError(401, "Sessão expirada. Faça login novamente."));
+        // Quem chama renova a sessão e reenvia uma vez (sendWithSessionRefresh)
+        reject(new SessionUnauthorizedError());
         return;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
@@ -214,8 +211,11 @@ export function useCreateStatementImport() {
 
   const mutation = useMutation({
     mutationFn: ({ accountId, files }: { accountId: string; files: File[] }) => {
-      setProgress(0);
-      return uploadStatementImport(accountId, files, setProgress);
+      // Sessão vencida: renova e reenvia os arquivos uma vez, com o progresso do zero
+      return sendWithSessionRefresh(() => {
+        setProgress(0);
+        return uploadStatementImport(accountId, files, setProgress);
+      }, BASE_PATH);
     },
     onSuccess: (created) => {
       if (created?.id) qc.setQueryData(queryKeys.statementImport(created.id), created);

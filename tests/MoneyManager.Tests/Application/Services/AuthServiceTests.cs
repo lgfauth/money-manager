@@ -114,4 +114,144 @@ public class AuthServiceTests
         Assert.Equal(user.Name, result.Name);
         Assert.Equal("token", result.Token);
     }
+
+    // --- Renovação de sessão ---
+
+    [Fact]
+    public async Task RefreshTokenAsync_WithValidToken_ShouldRotateTokenWithoutLoadingAllUsers()
+    {
+        // Arrange
+        var user = UserWithRefreshToken("refresh-antigo", DateTime.UtcNow.AddDays(3));
+        var userRepository = SetupUserRepositoryByRefreshToken(user);
+        _tokenServiceMock.GenerateToken(user.Id, user.Email, user.Name, Arg.Any<IEnumerable<System.Security.Claims.Claim>>()).Returns("novo-access");
+        _tokenServiceMock.GenerateRefreshToken().Returns("refresh-novo");
+
+        // Act
+        var result = await _authService.RefreshTokenAsync("refresh-antigo");
+
+        // Assert
+        Assert.Equal(user.Id, result.Id);
+        Assert.Equal("novo-access", result.Token);
+        Assert.Equal("refresh-novo", result.RefreshToken);
+        await userRepository.Received(1).GetByRefreshTokenAsync("refresh-antigo");
+        await userRepository.DidNotReceive().GetAllAsync();
+        await userRepository.Received(1).UpdateAsync(Arg.Is<User>(u =>
+            u.RefreshToken == "refresh-novo" && u.RefreshTokenExpiry > DateTime.UtcNow.AddDays(6)));
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_WithExpiredToken_ShouldThrowUnauthorized()
+    {
+        // Arrange
+        var userRepository = SetupUserRepositoryByRefreshToken(UserWithRefreshToken("refresh-antigo", DateTime.UtcNow.AddMinutes(-1)));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _authService.RefreshTokenAsync("refresh-antigo"));
+        await userRepository.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_WithoutExpiry_ShouldThrowUnauthorized()
+    {
+        // Arrange
+        SetupUserRepositoryByRefreshToken(UserWithRefreshToken("refresh-antigo", null));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _authService.RefreshTokenAsync("refresh-antigo"));
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_WithDeletedUser_ShouldThrowUnauthorized()
+    {
+        // Arrange
+        var user = UserWithRefreshToken("refresh-antigo", DateTime.UtcNow.AddDays(3));
+        user.IsDeleted = true;
+        var userRepository = SetupUserRepositoryByRefreshToken(user);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _authService.RefreshTokenAsync("refresh-antigo"));
+        await userRepository.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_WithUnknownToken_ShouldThrowUnauthorized()
+    {
+        // Arrange
+        SetupUserRepositoryByRefreshToken(UserWithRefreshToken("outro-token", DateTime.UtcNow.AddDays(3)));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _authService.RefreshTokenAsync("token-inexistente"));
+    }
+
+    // --- Revogação no logout ---
+
+    [Fact]
+    public async Task RevokeRefreshTokenAsync_ShouldClearTokenAndExpiry()
+    {
+        // Arrange
+        var user = UserWithRefreshToken("refresh-antigo", DateTime.UtcNow.AddDays(3));
+        var userRepository = SetupUserRepositoryByRefreshToken(user);
+        userRepository.GetByIdAsync(user.Id).Returns(user);
+
+        // Act
+        await _authService.RevokeRefreshTokenAsync(user.Id);
+
+        // Assert
+        await userRepository.Received(1).UpdateAsync(Arg.Is<User>(u => u.RefreshToken == null && u.RefreshTokenExpiry == null));
+    }
+
+    [Fact]
+    public async Task RevokeRefreshTokenAsync_ThenRefreshWithOldToken_ShouldThrowUnauthorized()
+    {
+        // Arrange
+        var user = UserWithRefreshToken("refresh-antigo", DateTime.UtcNow.AddDays(3));
+        var userRepository = SetupUserRepositoryByRefreshToken(user);
+        userRepository.GetByIdAsync(user.Id).Returns(user);
+
+        // Act
+        await _authService.RevokeRefreshTokenAsync(user.Id);
+
+        // Assert — o token anterior ao logout não renova mais a sessão
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _authService.RefreshTokenAsync("refresh-antigo"));
+    }
+
+    [Fact]
+    public async Task RevokeRefreshTokenAsync_WithUnknownUser_ShouldNotUpdate()
+    {
+        // Arrange
+        var userRepository = Substitute.For<IUserRepository>();
+        userRepository.GetByIdAsync("inexistente").Returns((User?)null);
+        _unitOfWorkMock.Users.Returns(userRepository);
+
+        // Act
+        await _authService.RevokeRefreshTokenAsync("inexistente");
+
+        // Assert
+        await userRepository.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
+    }
+
+    private static User UserWithRefreshToken(string refreshToken, DateTime? expiry) => new()
+    {
+        Id = "6650a1b2c3d4e5f6a7b8c9d0",
+        Name = "Pessoa",
+        Email = "pessoa@exemplo.com",
+        RefreshToken = refreshToken,
+        RefreshTokenExpiry = expiry,
+    };
+
+    // O repositório devolve o usuário só enquanto o token dele for o pedido (como a consulta no banco)
+    private IUserRepository SetupUserRepositoryByRefreshToken(User user)
+    {
+        var userRepository = Substitute.For<IUserRepository>();
+        userRepository.GetByRefreshTokenAsync(Arg.Any<string>())
+            .Returns(call => user.RefreshToken == call.Arg<string>() ? user : null);
+        userRepository.UpdateAsync(Arg.Any<User>()).Returns(call => call.Arg<User>());
+
+        var subscriptionRepository = Substitute.For<ISubscriptionRepository>();
+        subscriptionRepository.GetByUserIdAsync(user.Id).Returns((Subscription?)null);
+
+        _unitOfWorkMock.Users.Returns(userRepository);
+        _unitOfWorkMock.Subscriptions.Returns(subscriptionRepository);
+        return userRepository;
+    }
 }

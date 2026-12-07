@@ -64,6 +64,9 @@ builder.Services.AddScoped<IValidator<AssistantMetricsRequestDto>, AssistantMetr
 // Explorador de conversas: lista sem conteúdo e detalhe auditado
 builder.Services.AddScoped<IAssistantMessageExplorerService, AssistantMessageExplorerService>();
 builder.Services.AddScoped<IValidator<AssistantAdminMessageListRequestDto>, AssistantAdminMessageListValidator>();
+// Uso dos usuários (especificação 012): presença, faixas de inatividade e resumo
+builder.Services.AddScoped<IUserActivityAdminService, UserActivityAdminService>();
+builder.Services.AddScoped<IValidator<UserActivityListRequestDto>, UserActivityListRequestValidator>();
 
 var adminIssuer = builder.Configuration["AdminAuth:Issuer"] ?? "MoneyManager.Admin";
 var adminAudience = builder.Configuration["AdminAuth:Audience"] ?? "MoneyManager.Admin.Users";

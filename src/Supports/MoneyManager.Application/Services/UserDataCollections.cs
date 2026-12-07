@@ -80,6 +80,7 @@ public static class UserDataCollections
         Create<MonthlySnapshot>("monthly_snapshots", u => u.MonthlySnapshots),
         Create<Subscription>("subscriptions", u => u.Subscriptions),
         Create<UserReport>("user_reports", u => u.UserReports),
+        Create<UserPresence>("user_presences", u => u.UserPresences),
 
         // Assistente financeiro: propostas e mensagens antes das conversas a que pertencem
         Create<AssistantPendingAction>("assistant_pending_actions", u => u.AssistantPendingActions),

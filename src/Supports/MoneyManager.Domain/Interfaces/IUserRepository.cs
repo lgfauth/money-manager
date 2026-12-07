@@ -6,6 +6,9 @@ public interface IUserRepository : IRepository<User>
 {
     Task<User?> GetByEmailAsync(string email);
 
+    // Usuário dono do refresh token, sem checar expiração nem exclusão (quem chama valida)
+    Task<User?> GetByRefreshTokenAsync(string refreshToken);
+
     // Listagem paginada para o admin — todos os usuários ativos, com ou sem assinatura.
     Task<IEnumerable<User>> GetPagedAsync(int skip, int take);
 

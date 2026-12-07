@@ -29,5 +29,6 @@ public interface IUnitOfWork : IDisposable
     IAssistantPromptRepository AssistantPrompts { get; }
     IAssistantSettingsRepository AssistantSettings { get; }
     IAssistantPendingActionRepository AssistantPendingActions { get; }
+    IUserPresenceRepository UserPresences { get; }
     Task<int> SaveChangesAsync();
 }

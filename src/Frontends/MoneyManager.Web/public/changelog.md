@@ -1,3 +1,16 @@
+# Versão 1.6.1-beta
+
+*Lançamento: 7 de dezembro de 2026*
+
+---
+
+## 🐛 Correções e melhorias
+
+### 🔐 Sessão renovada automaticamente enquanto você usa
+Você não é mais levado de volta à tela de login no meio do uso: enquanto está no MoneyManager, a sessão é renovada sozinha, sem perder o que estava fazendo, inclusive no envio de faturas e extratos e nas perguntas ao assistente. Ao abrir o MoneyManager em outra aba ou voltar depois de um tempo, você continua conectado por até 7 dias desde o último uso. Depois de clicar em **Sair**, a sessão é encerrada de vez e é preciso entrar de novo.
+
+---
+
 # Versão 1.6.0-beta
 
 *Lançamento: 3 de dezembro de 2026*

@@ -51,6 +51,54 @@ public class MongoContextIndexTests
     }
 
     [Fact]
+    public void BuildUserPresenceUserIdIndex_ShouldBeUniqueByUserId()
+    {
+        // Act
+        var index = MongoContext.BuildUserPresenceUserIdIndex();
+        var keys = index.Keys.Render(PresenceRenderArgs());
+
+        // Assert — um documento de presença por usuário
+        Assert.True(index.Options.Unique);
+        Assert.Equal(MongoContext.UserPresenceUserIdIndexName, index.Options.Name);
+        Assert.Equal(new BsonDocument("userId", 1), keys);
+    }
+
+    [Fact]
+    public void BuildUserPresenceLastAccessIndex_ShouldIndexLastAccessAt()
+    {
+        // Act
+        var index = MongoContext.BuildUserPresenceLastAccessIndex();
+        var keys = index.Keys.Render(PresenceRenderArgs());
+
+        // Assert
+        Assert.Equal(new BsonDocument("lastAccessAt", 1), keys);
+        Assert.NotEqual(true, index.Options?.Unique);
+    }
+
+    [Fact]
+    public void BuildUserRefreshTokenIndex_ShouldIndexOnlyUsersWithRefreshToken()
+    {
+        // Act
+        var index = MongoContext.BuildUserRefreshTokenIndex();
+        var renderArgs = new RenderArgs<MoneyManager.Domain.Entities.User>(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.User>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+        var keys = index.Keys.Render(renderArgs);
+        var partialFilter = index.Options.PartialFilterExpression.Render(renderArgs);
+
+        // Assert — usuários sem token (nunca logaram ou fizeram logout) ficam fora do índice
+        Assert.Equal(MongoContext.UserRefreshTokenIndexName, index.Options.Name);
+        Assert.Equal(new BsonDocument("refreshToken", 1), keys);
+        Assert.Equal(new BsonDocument("refreshToken", new BsonDocument("$exists", true)), partialFilter);
+        Assert.NotEqual(true, index.Options.Unique);
+    }
+
+    private static RenderArgs<MoneyManager.Domain.Entities.UserPresence> PresenceRenderArgs() =>
+        new(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.UserPresence>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+
+    [Fact]
     public void BuildAssistantPendingActionsTtlIndex_ShouldExpireOnlyPendingActionsAtExpiresAt()
     {
         // Act

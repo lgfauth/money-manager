@@ -40,6 +40,7 @@ public class MongoContext
         await usersCollection.Indexes.CreateOneAsync(new CreateIndexModel<MoneyManager.Domain.Entities.User>(
             Builders<MoneyManager.Domain.Entities.User>.IndexKeys.Ascending(u => u.Email)
         ));
+        await usersCollection.Indexes.CreateOneAsync(BuildUserRefreshTokenIndex());
 
         // Create categories collection
         if (!collectionNames.Contains("categories"))
@@ -398,8 +399,51 @@ public class MongoContext
             new CreateIndexOptions { Sparse = true }
         ));
 
+        // Presença dos usuários (especificação 012): um documento por usuário
+        if (!collectionNames.Contains(UserPresenceRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(UserPresenceRepository.CollectionName);
+        }
+        var userPresencesCollection = _database.GetCollection<UserPresence>(UserPresenceRepository.CollectionName);
+        await userPresencesCollection.Indexes.CreateOneAsync(BuildUserPresenceUserIdIndex());
+        await userPresencesCollection.Indexes.CreateOneAsync(BuildUserPresenceLastAccessIndex());
+
         await CreateAssistantCollectionsAndIndexesAsync(collectionNames);
     }
+
+    /// <summary>Nome do índice parcial do refresh token dos usuários.</summary>
+    public const string UserRefreshTokenIndexName = "refreshToken_partial";
+
+    /// <summary>
+    /// Índice sobre <c>refreshToken</c> só nos usuários com o campo (o token limpo no logout some do
+    /// documento), para a renovação de sessão buscar o dono do token sem ler todos os usuários.
+    /// O filtro é <c>$exists</c>: o MongoDB só usa o índice parcial numa busca por igualdade quando
+    /// ela implica o filtro, o que não acontece com <c>$type</c>.
+    /// </summary>
+    public static CreateIndexModel<MoneyManager.Domain.Entities.User> BuildUserRefreshTokenIndex() =>
+        new(
+            Builders<MoneyManager.Domain.Entities.User>.IndexKeys.Ascending(u => u.RefreshToken),
+            new CreateIndexOptions<MoneyManager.Domain.Entities.User>
+            {
+                Name = UserRefreshTokenIndexName,
+                PartialFilterExpression = new BsonDocument("refreshToken", new BsonDocument("$exists", true)),
+            });
+
+    /// <summary>Nome do índice único da presença por usuário.</summary>
+    public const string UserPresenceUserIdIndexName = "userId_unique";
+
+    /// <summary>
+    /// Índice único sobre <c>userId</c>: garante um único documento de presença por usuário mesmo
+    /// com dois primeiros acessos simultâneos (o upsert que perde a corrida atualiza o existente).
+    /// </summary>
+    public static CreateIndexModel<UserPresence> BuildUserPresenceUserIdIndex() =>
+        new(
+            Builders<UserPresence>.IndexKeys.Ascending(p => p.UserId),
+            new CreateIndexOptions { Name = UserPresenceUserIdIndexName, Unique = true });
+
+    /// <summary>Índice sobre <c>lastAccessAt</c>, para ordenar e filtrar por tempo sem acesso.</summary>
+    public static CreateIndexModel<UserPresence> BuildUserPresenceLastAccessIndex() =>
+        new(Builders<UserPresence>.IndexKeys.Ascending(p => p.LastAccessAt));
 
     /// <summary>
     /// Coleções e índices do assistente financeiro (especificação 009). O documento de

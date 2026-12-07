@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useRef, useState } from "react";
-import { useAuthStore } from "@/stores/auth-store";
+import { SessionUnauthorizedError, sendWithSessionRefresh } from "@/lib/api-client";
 import type { ReceiptAnalysisResult } from "@/types/receipt";
 
 type ReceiptAnalysisStatus = "idle" | "analyzing" | "success" | "error";
@@ -93,18 +93,17 @@ export function useReceiptAnalysis() {
       const formData = new FormData();
       formData.append("file", compressed);
 
-      const response = await fetch(`${API_URL}/api/receipts/analyze`, {
-        method: "POST",
-        credentials: "include",
-        body: formData,
-        signal: abortController.signal,
-      });
-
-      if (response.status === 401) {
-        useAuthStore.getState().logout();
-        if (typeof window !== "undefined") window.location.href = "/login";
-        throw new Error("Sessão expirada.");
-      }
+      // Sessão vencida: renova e reenvia uma vez; sem renovação, encerra a sessão como o apiClient
+      const response = await sendWithSessionRefresh(async () => {
+        const sent = await fetch(`${API_URL}/api/receipts/analyze`, {
+          method: "POST",
+          credentials: "include",
+          body: formData,
+          signal: abortController.signal,
+        });
+        if (sent.status === 401) throw new SessionUnauthorizedError();
+        return sent;
+      }, "/api/receipts/analyze");
 
       if (!response.ok) {
         const body = await response.text().catch(() => "");

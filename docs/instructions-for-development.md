@@ -174,7 +174,31 @@ financeiras do usuário autenticado. Controllers atuais:
 
 Destaques:
 
-- **JWT em cookie httpOnly**, com logout que revoga o token (`TokenBlacklistService`).
+- **JWT em cookie httpOnly**, com logout que revoga o token (`TokenBlacklistService`). O access
+  token dura `Jwt:ExpirationHours` (1 hora em produção) e o refresh token, 7 dias, rotacionado a
+  cada uso. `POST /api/auth/refresh` lê o cookie `mm_refresh_token`, busca o dono do token por
+  `IUserRepository.GetByRefreshTokenAsync` (índice parcial `refreshToken_partial` em
+  `users.refreshToken`, só nos documentos com o campo), recusa token inexistente, expirado ou de
+  usuário excluído com `401`, grava novos cookies e devolve o novo access token também no corpo
+  (`Token`), como o login. Não usa o rate limit `auth`. O logout chama
+  `IAuthService.RevokeRefreshTokenAsync`, que limpa `RefreshToken` e `RefreshTokenExpiry`, para
+  que a sessão não seja renovada depois; se essa limpeza falhar, o logout continua (revoga o
+  access token e remove os cookies) e a falha vai para o log com o ID do usuário e o tipo do erro.
+  O Web renova a sessão sozinho: um `401` de sessão vencida chama o refresh (uma chamada por aba)
+  e repete a requisição uma vez; o `hydrate` faz o mesmo ao abrir o Web em nova aba. Detalhes em
+  `docs/NEXTJS-GUIDE.md`.
+- **Presença dos usuários** (`UserPresenceService`, especificação 012) — depois de cada login
+  bem-sucedido (inclusive o login automático do cadastro), o `AuthController` chama
+  `IUserPresenceService.RecordLoginAsync` com o header `User-Agent`. O serviço grava, em um único
+  upsert atômico na coleção `user_presences` (um documento por usuário, índice único em
+  `userId`), o contador de logins, primeiro e último login, último acesso, dias distintos com
+  acesso (contados no dia de Brasília) e a plataforma (`Mobile`, `Desktop` ou `Unknown`, derivada
+  do User-Agent, que não é guardado). Não guarda IP, nome nem e-mail. Login com falha não grava
+  nada. Falha ao gravar a presença nunca impede o acesso: o serviço não propaga a exceção e
+  registra um aviso no log só com o ID do usuário e o tipo do erro. Cada renovação de sessão
+  bem-sucedida (`POST /api/auth/refresh`) chama `RecordSessionRefreshAsync`, que atualiza último
+  acesso, dia ativo e plataforma sem contar login (sem documento prévio, cria com
+  `loginCount = 0`).
 - **Categorias padrão** (`POST /api/categories/defaults`, `CategoryService.CreateDefaultsAsync`):
   cria as categorias da lista `DefaultCategorySeed` (`Domain/Seeds`) que o usuário ainda não
   tem — mesmo nome e tipo, sem diferenciar acentos e maiúsculas —, reativa as padrão excluídas
@@ -459,7 +483,7 @@ Destaques:
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
-  `user_reports`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
+  `user_reports`, `user_presences`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
   `assistant_conversations`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
   exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
@@ -512,6 +536,20 @@ Destaques:
   exigem `reason` com pelo menos 10 caracteres e gravam auditoria com o alvo `all`. A execução é
   interrompida se nenhum usuário for lido. Em produção, executar só após conferir a simulação e
   fazer backup.
+- **Uso dos usuários** (`AdminUserActivityController` → `UserActivityAdminService`, na
+  Application; especificação 012) — `GET /api/admin/user-activity` (política `AdminViewer`,
+  somente leitura) lista os usuários não excluídos com a presença de cada um (contadores, último
+  login, último acesso, plataforma e dias sem acesso), nome exibido (`FullName` ou `Name`) e
+  plano da assinatura. Paginação no servidor (`page`, `pageSize` de 1 a 100), busca literal sem
+  diferenciar maiúsculas em nome, nome completo e e-mail (`search`) e faixa por `lastAccessAt`
+  (`range`: `all`, `last30`, `30to45`, `45to60`, `over60`, `noRecord`), com limites fechados no
+  lado mais recente (exatamente 30, 45 ou 60 dias caem em uma só faixa). Ordem: mais tempo sem
+  acesso primeiro e os sem registro no fim. Uma única agregação a partir de `users` (`$lookup`
+  em `user_presences` pelo texto do `_id` e `$facet` com página, total e resumo) feita por
+  `UserPresenceRepository`; o plano é buscado só para a página. O resumo (total, acessos em 7 e
+  30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro) considera a busca, mas não a
+  faixa. `noRecordSince` traz a criação do registro de presença mais antigo, para exibir "Sem
+  registro desde"; parâmetros inválidos → `400` com os erros do `UserActivityListRequestValidator`.
 - **Assistente financeiro** (`AdminAssistantController` → `AssistantAdminService`,
   `AssistantMetricsService` e `AssistantMessageExplorerService`, na Application; especificação 009).
   - **Dashboard** (`GET /api/admin/assistant/metrics` e `GET /api/admin/assistant/tools/metrics`,
@@ -766,7 +804,15 @@ grupo `(secure)`, `login` e rotas `api` (`login`, `logout` e o proxy
 disparo manual de workers), Auditoria, Documentos (editor Markdown), Erros e
 latência, Manutenção financeira (inclui a seção "Dados órfãos de contas excluídas": simulação
 obrigatória com o mesmo motivo antes de habilitar a exclusão, confirmação com o total e
-recomendação de backup), Assinaturas e Assistente.
+recomendação de backup), Assinaturas, Uso dos usuários e Assistente.
+
+- **Uso dos usuários** (`/user-activity`): cartões com o resumo da API, filtro por faixa (aplicado
+  ao trocar a opção), busca por nome ou e-mail e paginação, que voltam para a primeira página ao
+  mudar o filtro. A tabela mostra nome, e-mail, cadastro, plano, logins, dias ativos, último login,
+  último acesso (com hora, em Brasília), dias sem acesso — colorido pela faixa, com os mesmos
+  limites da API a partir do momento da consulta — e plataforma. Usuário sem presença ocupa as
+  colunas de uso com "Sem registro desde DD/MM/AAAA" (`noRecordSince`) ou "Sem registro", em
+  destaque neutro, diferente do de inatividade.
 
 - **Assistente → Dashboard** (`/assistant`):
   - filtro de 7, 30 ou 90 dias ou personalizado, em datas de Brasília, agrupado por dia ou semana;
@@ -944,6 +990,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `PatrimonyBucket` | Balde de patrimônio (reserva de emergência ou FIRE) |
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
+| `UserPresence` | Presença do usuário, um documento por usuário: primeiro e último login, último acesso, contador de logins, dias distintos com acesso (dia de Brasília, com o último dia contado em `LastActiveDay`) e plataforma do último acesso (`UserPlatform`); sem IP, nome, e-mail ou User-Agent — coleção `user_presences`, com índice único em `userId` e índice em `lastAccessAt`. Gravada só por upsert atômico no login e na renovação de sessão; apagada no fluxo LGPD |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
 | `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, cópia dos cartões de confirmação (`ActionProposals`), modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
 | `AssistantPendingAction` | Alteração proposta pelo assistente (recategorização de uma transação, `Recategorize`, ou em lote, `RecategorizeBatch`): resposta e conversa de origem, antes e depois (`AssistantRecategorizationPayload`, com cópia da descrição, data, valor e parcelas; no lote, um `AssistantRecategorizationItem` por transação em `Items`, cada um com o seu payload, situação `AssistantRecategorizationItemStatus` — `Pending`, `Applied`, `Failed`, `NotSelected` — e mensagem de falha), situação (`Pending`, `Confirmed`, `Cancelled`; `Expired` é calculado), prazo `ExpiresAt` de 10 minutos e data da decisão — coleção `assistant_pending_actions`, com índice `userId + status` e TTL parcial (`expiresAt_pending_ttl`) que apaga só a proposta vencida ainda pendente. A resposta guarda a cópia do cartão em `AssistantMessage.ActionProposals` |
@@ -952,7 +999,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 
 Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `RecurrenceFrequency`, `InvoiceStatus`, `CreditCardTransactionType`,
-`BankConnectionStatus`, `SubscriptionStatus`, `PlanType`, `UserStatus`,
+`BankConnectionStatus`, `SubscriptionStatus`, `PlanType`, `UserStatus`, `UserPlatform`,
 `OnboardingStrategy`, `InvoiceImportStatus`, `InvoiceImportSourceType`,
 `InvoiceImportHolderType`, `InvoiceImportCardType`, `InvoiceImportWarningCode`,
 `StatementImportStatus`, `StatementImportSourceType`, `StatementImportWarningCode`,

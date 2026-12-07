@@ -1,0 +1,56 @@
+namespace MoneyManager.Application.DTOs.Response;
+
+/// <summary>Uso de um usuário no Backoffice. Sem presença, contadores e datas de acesso ficam vazios.</summary>
+public class UserActivityItemResponseDto
+{
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>Nome completo ou, se vazio, o nome do cadastro.</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
+    public string Email { get; set; } = string.Empty;
+    public DateTime UserCreatedAt { get; set; }
+
+    /// <summary>Plano (<c>Free</c> ou <c>Premium</c>), status e se o premium está ativo, como na tela de assinaturas.</summary>
+    public string Plan { get; set; } = string.Empty;
+    public string SubscriptionStatus { get; set; } = string.Empty;
+    public bool IsPremiumActive { get; set; }
+
+    /// <summary>Falso quando o usuário não tem registro de presença.</summary>
+    public bool HasPresence { get; set; }
+
+    public int? LoginCount { get; set; }
+    public int? ActiveDaysCount { get; set; }
+    public DateTime? FirstLoginAt { get; set; }
+    public DateTime? LastLoginAt { get; set; }
+    public DateTime? LastAccessAt { get; set; }
+
+    /// <summary><c>Mobile</c>, <c>Desktop</c> ou <c>Unknown</c>.</summary>
+    public string? LastPlatform { get; set; }
+
+    /// <summary>Dias completos (períodos de 24 h) desde o último acesso, no momento da consulta.</summary>
+    public int? DaysWithoutAccess { get; set; }
+}
+
+/// <summary>Resumo da página de uso; considera a busca, mas não a faixa.</summary>
+public class UserActivitySummaryResponseDto
+{
+    public int TotalUsers { get; set; }
+    public int AccessedLast7Days { get; set; }
+    public int AccessedLast30Days { get; set; }
+    public int WithoutAccessOver45Days { get; set; }
+    public int WithoutAccessOver60Days { get; set; }
+    public int WithoutRecord { get; set; }
+}
+
+/// <summary>Página da listagem de uso, com o resumo e a data a partir da qual a presença é registrada.</summary>
+public class UserActivityListResponseDto : PagedResultDto<UserActivityItemResponseDto>
+{
+    public UserActivitySummaryResponseDto Summary { get; set; } = new();
+
+    /// <summary>
+    /// Criação do registro de presença mais antigo da base, para exibir "Sem registro desde
+    /// DD/MM/AAAA"; vazio se ainda não houver nenhum registro.
+    /// </summary>
+    public DateTime? NoRecordSince { get; set; }
+}

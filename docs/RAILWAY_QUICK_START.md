@@ -38,6 +38,7 @@ Guia rápido para publicar os serviços do MoneyManager no Railway. Cada serviç
 MongoDB__ConnectionString=mongodb+srv://usuario:senha@cluster.mongodb.net
 MongoDB__DatabaseName=MoneyManager
 Jwt__SecretKey=sua-chave-super-secreta-minimo-32-caracteres
+Jwt__ExpirationHours=1   # access token de 1 hora; a sessão é renovada pelo refresh token (7 dias)
 Encryption__Key=<gere com: openssl rand -base64 48>
 ALLOWED_ORIGIN=https://seu-web.up.railway.app
 ASPNETCORE_ENVIRONMENT=Production

@@ -1,4 +1,4 @@
-import { buildAuthenticatedRequest, expireSession } from "@/lib/api-client";
+import { buildAuthenticatedRequest, SessionUnauthorizedError, sendWithSessionRefresh } from "@/lib/api-client";
 import { createApiClientError } from "@/lib/api-errors";
 import type { AssistantStreamEvent } from "@/types/assistant";
 
@@ -50,23 +50,24 @@ export async function streamAssistantQuestion({
   const path = conversationId
     ? `/api/assistant/conversations/${encodeURIComponent(conversationId)}/messages`
     : "/api/assistant/conversations/messages";
-  const { url, headers } = buildAuthenticatedRequest(path);
-
-  const response = await fetch(url, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      ...headers,
-    },
-    body: JSON.stringify({ question }),
-    signal,
-  });
-
-  if (response.status === 401) {
-    expireSession();
-  }
+  // O 401 chega antes de o streaming começar: só nesse caso a pergunta é repetida, após renovar a
+  // sessão (o token é lido de novo a cada envio)
+  const response = await sendWithSessionRefresh(async () => {
+    const { url, headers } = buildAuthenticatedRequest(path);
+    const sent = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify({ question }),
+      signal,
+    });
+    if (sent.status === 401) throw new SessionUnauthorizedError();
+    return sent;
+  }, path);
 
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");

@@ -284,6 +284,8 @@ The example has no GET endpoint, so it returns 201 without a `Location` header.
 If a GET-by-ID action is implemented, use `CreatedAtAction` to reference it. 
 Let service exceptions reach the middleware rather than converting every failure to 400.
 
+**Deliberate exception — best-effort recording:** `UserPresenceService` (login presence) catches every exception, logs a warning with only the user ID and the exception type, and returns normally, because a failure to record presence must never block login, registration or session renewal. Use this only for side records that must not affect the main flow, and document the choice in the service's XML comment.
+
 For file uploads (`multipart/form-data`), declare `IFormFile` / `List<IFormFile>` parameters **without**
 `[FromForm]`: `[ApiController]` already binds them from the form, and Swashbuckle (6.3+) fails to
 generate the Swagger document when `[FromForm]` is applied to an `IFormFile`. Plain form fields
@@ -878,6 +880,8 @@ external integration, add its requirement to the matching lists. When reading a 
   Create<PatrimonyBucket>("patrimony_buckets", u => u.PatrimonyBuckets),
   ```
 
+- **Atomic counters with a pipeline upsert**: when concurrent requests update the same per-user document (e.g. `UserPresenceRepository`), use one `UpdateOneAsync` with `IsUpsert = true` and an update pipeline (`$set` with `$ifNull`/`$add`/`$cond` over the current values) instead of reading and replacing the document. A unique index on the filter field keeps one document per user; the repository retries once on a duplicate-key error from a simultaneous first insert. Expose the stages as static `Build...` methods so tests can check them without a database.
+
 - **Optimistic concurrency**: `Repository<T>.UpdateAsync` checks a `version` field and increments it. If the document was updated concurrently, it throws `ConcurrencyException` (→ HTTP 409).
 
 - **Idempotent transaction creation**: `Transaction.ClientRequestId` allows the client to send a unique key per creation attempt. If the same key is seen again, the existing transaction is returned without creating a duplicate.
@@ -885,7 +889,7 @@ external integration, add its requirement to the matching lists. When reading a 
 - **Rate limiting on auth endpoints**: Fixed-window limiter (10 req/min) applied to the `auth` policy on login/register endpoints.
 - **Rate limiting on the assistant**: the `assistant` policy (`RateLimiting/AssistantRateLimiterPolicy.cs`, an `IRateLimiterPolicy<string>`) gives each user a one-minute fixed window of `Assistant:RateLimitPerMinute` questions and answers `429` in the `ApiErrorResponse` format with `Retry-After`. It partitions by the JWT user, so `app.UseRateLimiter()` runs **after** `app.UseAuthentication()` in `Program.cs`.
 
-- **Token blacklist for logout and account deletion**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime. `HttpContext.EndSession(blacklist)` (`Extensions/SessionTerminationExtensions.cs`) revokes the current JTI and deletes the `mm_access_token` and `mm_refresh_token` cookies; it is used by `AuthController.Logout` and, after a successful deletion, by `AccountDeletionController.DeleteAccount`. The list is per instance and lost on restart, which is acceptable while the API runs as a single instance (the access token expires in 1 hour and the refresh token stops working once the user is gone).
+- **Token blacklist for logout and account deletion**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime. `HttpContext.EndSession(blacklist)` (`Extensions/SessionTerminationExtensions.cs`) revokes the current JTI and deletes the `mm_access_token` and `mm_refresh_token` cookies; it is used by `AuthController.Logout` and, after a successful deletion, by `AccountDeletionController.DeleteAccount`. The list is per instance and lost on restart, which is acceptable while the API runs as a single instance (the access token expires in 1 hour and the refresh token stops working once the user is gone). `AuthController.Logout` also calls `IAuthService.RevokeRefreshTokenAsync` before `EndSession`, so the refresh token cannot renew the session afterwards; a failure there is logged and does not block the logout.
 
 - **HttpClient from factory**: External integrations use `IHttpClientFactory.CreateClient("<name>")` — never `new HttpClient()`. The Anthropic SDK client is built by `AddAnthropicClient` on the factory's `"anthropic"` client.
 

@@ -17,6 +17,15 @@ public class UserRepository : Repository<User>, IUserRepository
         return await Collection.Find(filter).FirstOrDefaultAsync();
     }
 
+    public async Task<User?> GetByRefreshTokenAsync(string refreshToken)
+    {
+        return await Collection.Find(BuildRefreshTokenFilter(refreshToken)).FirstOrDefaultAsync();
+    }
+
+    /// <summary>Filtro pelo refresh token, atendido pelo índice parcial em <c>refreshToken</c>.</summary>
+    public static FilterDefinition<User> BuildRefreshTokenFilter(string refreshToken) =>
+        Builders<User>.Filter.Eq(u => u.RefreshToken, refreshToken);
+
     public async Task<IEnumerable<User>> GetPagedAsync(int skip, int take)
     {
         var filter = Builders<User>.Filter.Eq(u => u.IsDeleted, false);

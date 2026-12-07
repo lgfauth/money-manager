@@ -7,7 +7,7 @@ The monorepo contains two Next.js applications under `src/Frontends/`:
 | Project | Path | Purpose | Next.js | React |
 |---|---|---|---|---|
 | **MoneyManager.Web** | `src/Frontends/MoneyManager.Web` | User-facing personal finance app (transactions, budgets, accounts, credit cards, reports, settings, PWA) | 16.4.6 | 19.1 |
-| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, assistant dashboard and settings) | 16.4.6 | 19.2 |
+| **MoneyManager.Backoffice** | `src/Frontends/MoneyManager.Backoffice` | Internal admin portal (job control, observability, audit, financial maintenance, legal documents, premium, user usage, assistant dashboard and settings) | 16.4.6 | 19.2 |
 
 ### Key differences between the two apps
 
@@ -96,7 +96,8 @@ i18n/
   config.ts         ← next-intl configuration (locale list, default locale)
   request.ts        ← server-side locale resolution for next-intl
 lib/
-  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); buildAuthenticatedRequest/expireSession for streaming calls
+  api-client.ts     ← fetch wrapper (fetchWithAuth, apiClient object); sendWithSessionRefresh/SessionUnauthorizedError and buildAuthenticatedRequest/expireSession for calls outside apiClient
+  session-refresh.ts ← session renewal via POST /api/auth/refresh (one call in flight per tab; refreshSession updates the auth-store token)
   assistant-stream.ts ← SSE reader for the assistant (fetch + ReadableStream, parseSseBlock)
   assistant-display.ts ← assistant table cell formatting, source label ("Baseado em N transações de outubro") and /transactions link, history → panel messages (toChatMessages), confirmation card status (pending past `expiresAt` shows as expired), conversation date and 👎 reasons
   api-errors.ts     ← ApiClientError class + error message extraction
@@ -139,6 +140,7 @@ app/
     audit/
     documents/      ← list + documents/[slug] Markdown editor
     subscriptions/
+    user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"
     assistant/
       layout.tsx    ← Dashboard / Configurações tabs (no chart import here)
       page.tsx      ← assistant Dashboard: period filter (7/30/90 days or custom, Brasília dates), KPIs vs previous period, alerts, charts, per-tool table, latest 👎 with comment (links to the detail)
@@ -162,6 +164,7 @@ lib/
   admin-auth.ts     ← auth token helpers (httpOnly cookie, no JS access)
 types/
   subscription.ts
+  user-activity.ts  ← mirrors the DTOs of GET /api/admin/user-activity
 ```
 
 ### 2.2 Component Architecture
@@ -187,15 +190,35 @@ All pages are Client Components (`"use client"`) because they use `useEffect` + 
 Page / Component → Domain hook → apiClient → Operational API
                                      ↑
                        session token and 401 handling
+                       (renews the session once, then logs out)
 ```
 
 1. The `apiClient` object (`lib/api-client.ts`) wraps `fetch` with auth headers and error normalization. Forms with passwords or API keys must declare `method="post"`: without hydrated JS, the default GET would put the secret in the URL.
 2. Each domain has a dedicated hook file (`hooks/use-*.ts`) that calls `apiClient` through TanStack Query.
 3. Pages and components import only the hook — they should not call `apiClient` directly. (Current exceptions to clean up: `(dashboard)/onboarding/page.tsx` and `(dashboard)/report/page.tsx`.)
-4. **Streaming (SSE).** Responses read as they arrive cannot go through `apiClient`, which waits for
+4. **Session renewal on 401.** The access token lasts 1 hour; the httpOnly refresh cookie lasts 7
+   days. Every call wrapped by `sendWithSessionRefresh(send, path)` (all `apiClient` methods, the
+   assistant stream, the invoice/statement XHR uploads and the receipt analysis) works like this:
+   `send` throws `SessionUnauthorizedError` on a session `401`; the wrapper calls
+   `refreshSession()` (`lib/session-refresh.ts`) and runs `send` again **once**. `send` must read
+   the token from the auth-store on each call, so the retry uses the new one. If the renewal is
+   refused, or the retry gets `401` again, it falls back to `expireSession()` (logout + `/login`).
+   Concurrent `401`s in the same tab share a single `/api/auth/refresh` call; if another request
+   already changed the token meanwhile, the wrapper only retries. Rules:
+   - the renewal uses a plain `fetch`, never `apiClient`, so a failed refresh cannot trigger
+     another one; `/api/auth/login`, `/register`, `/refresh` and `/logout` never renew;
+   - a `401` with a body under `keepSessionOnUnauthorized` (wrong password) is a normal error:
+     no renewal, no logout; the JWT `401` has no body;
+   - `hydrate()` renews when `/api/auth/me` answers `401` and asks `/me` again with the new
+     token, so a new tab opened after the access token expired restores the session without the
+     login screen;
+   - two tabs renewing at the very same instant can race on the rotated refresh token: the tab
+     that loses goes to `/login`, the other keeps the session.
+5. **Streaming (SSE).** Responses read as they arrive cannot go through `apiClient`, which waits for
    a single JSON body. The assistant uses `lib/assistant-stream.ts`: a `fetch` POST with the same
-   auth as `apiClient` (`buildAuthenticatedRequest`, `credentials: "include"`, `expireSession()` on
-   401), `response.body.getReader()` with a `TextDecoder({ stream: true })` buffer split on blank
+   auth as `apiClient` (`buildAuthenticatedRequest`, `credentials: "include"`, wrapped by
+   `sendWithSessionRefresh`; the question is only re-sent when the `401` arrives before the stream
+   opens, which is always the case for an HTTP status), `response.body.getReader()` with a `TextDecoder({ stream: true })` buffer split on blank
    lines, and `parseSseBlock` for `event:`/`data:` lines. A non-OK status (refusals before the
    stream opens) becomes `ApiClientError`, like any API call. The hook (`useAssistantChat` in
    `hooks/use-assistant.ts`) owns the request (`AbortController`) and applies each event to the
@@ -530,7 +553,7 @@ export const useMyStore = create<MyState>((set) => ({
 ```
 
 Existing stores:
-- `auth-store.ts` — user, token, isAuthenticated, isHydrated; `login`, `logout`, `hydrate`
+- `auth-store.ts` — user, token, isAuthenticated, isHydrated; `login`, `logout`, `hydrate` (renews the session on `401`), `setSessionToken` (token swap after a renewal, without touching the user or preferences)
 - `breadcrumb-store.ts` — page breadcrumb labels
 - `invoice-import-draft-store.ts` — local draft of the invoice import review (selected holders, item selection and edits), per import, persisted in `localStorage` (`mm_invoice_import_drafts`) with zustand `persist`; see "Local drafts of server data" below
 - `statement-import-draft-store.ts` — local draft of the statement import review (item selection and edits), per import and version, persisted in `localStorage` (`mm_statement_import_drafts`); same rules as the invoice drafts (cleared on confirm/discard, when the import leaves `AwaitingReview`, on logout and on another user's login)
@@ -543,7 +566,7 @@ Existing stores:
 
 There are two layers of route protection:
 
-**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only):
+**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only). A protected route opens with either `mm_access_token` or `mm_refresh_token` (the client renews the session); public routes redirect to `/` only with `mm_access_token`:
 
 ```typescript
 // middleware.ts already handles cookie-based redirects for same-origin deploys.
@@ -660,7 +683,7 @@ New protected pages placed inside the `(dashboard)/` route group are automatical
 
 - **Middleware + layout guard dual protection**: Same-origin deploys get fast edge-level redirect from `middleware.ts`. Cross-origin deploys (e.g., API on a different Railway domain) fall back gracefully to the client-side layout guard.
 
-- **Auth hydration on app start**: `Providers.tsx` calls `useAuthStore.getState().hydrate()` via `useEffect` once on mount. This hits `/api/auth/me` to verify the cookie and populate the Zustand store. Components wait for `isHydrated` before checking `isAuthenticated`.
+- **Auth hydration on app start**: `Providers.tsx` calls `useAuthStore.getState().hydrate()` via `useEffect` once on mount. This hits `/api/auth/me` to verify the cookie and populate the Zustand store; on `401` it renews the session through the refresh cookie and asks `/me` again. Components wait for `isHydrated` before checking `isAuthenticated`.
 
 - **Money privacy toggle**: `money-privacy-store.ts` + `use-money-privacy.ts` allow users to hide all monetary values across the app. Components read from this store rather than implementing their own hide/show logic.
 
@@ -668,7 +691,7 @@ New protected pages placed inside the `(dashboard)/` route group are automatical
 
 - **Background job notifications**: `InvoiceImportWatcher` compares each list response with the previous one and shows a `sonner` toast when an import goes from active to `AwaitingReview` or `Failed`. The first response after loading the page only records the statuses (nothing is notified again after a reload), and the toast is skipped when the user is on that import's page or the import detail cache already shows the new status. `StatementImportWatcher` does the same for statement imports, but only for jobs leaving `Queued`/`Processing` (AI reading of PDF, images and `.xlsx`); OFX imports are read during the upload and arrive ready, so they never trigger a toast.
 
-- **Multipart upload with progress**: `useCreateInvoiceImport` (`use-invoice-imports.ts`) sends the invoice files with `XMLHttpRequest` instead of `apiClient.postForm`, because `fetch` does not report upload progress. It sends the same Bearer token and cookie as `apiClient`, handles `401` the same way and exposes `progress` (0–100). Upload limits and messages mirror `CreateInvoiceImportValidator` in `lib/invoice-import.ts` (`validateInvoiceImportFiles`), so invalid batches are refused without calling the API; files without a browser-reported type get it from the extension before sending. On errors the page keeps the chosen files.
+- **Multipart upload with progress**: `useCreateInvoiceImport` (`use-invoice-imports.ts`) sends the invoice files with `XMLHttpRequest` instead of `apiClient.postForm`, because `fetch` does not report upload progress. It sends the same Bearer token and cookie as `apiClient`, rejects `401` with `SessionUnauthorizedError` and is wrapped by `sendWithSessionRefresh` (renew and re-send once, progress back to 0), and exposes `progress` (0–100). Upload limits and messages mirror `CreateInvoiceImportValidator` in `lib/invoice-import.ts` (`validateInvoiceImportFiles`), so invalid batches are refused without calling the API; files without a browser-reported type get it from the extension before sending. On errors the page keeps the chosen files.
 
 - **No service worker / no push**: the Web has no service worker and no browser (Web Push) notifications — users are notified only inside the app (header indicator and toasts). `lib/legacy-service-worker-cleanup.ts`, called once by the dashboard layout, unregisters the old `/sw.js` and its push subscription in browsers that installed it before it was removed (spec 004); it is temporary and can be deleted in a future version. Do not add a service worker for notifications.
 
