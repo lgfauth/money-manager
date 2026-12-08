@@ -64,4 +64,24 @@ public class EmailOptionsTests
         // Assert
         Assert.Contains(options.GetValidationErrors(), e => e.Contains(field));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("api.moneymanager.com.br")]
+    [InlineData("ftp://api.moneymanager.com.br")]
+    public void InvalidApiBaseUrl_ShouldBeInvalid(string apiBaseUrl)
+    {
+        // Arrange
+        var options = new EmailOptions { ApiBaseUrl = apiBaseUrl };
+
+        // Assert
+        Assert.Contains(options.GetValidationErrors(), e => e.Contains("ApiBaseUrl"));
+    }
+
+    [Fact]
+    public void ApiBaseUrl_ShouldDefaultToTheLocalApi()
+    {
+        // Assert
+        Assert.Equal("http://localhost:5000", new EmailOptions().ApiBaseUrl);
+    }
 }

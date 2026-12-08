@@ -37,9 +37,16 @@ public static class EmailTemplateCatalog
     public const string Link = "link";
     public const string Validity = "validade";
     public const string Email = "email";
+    public const string DaysWithoutAccess = "diasSemAcesso";
+    public const string UnsubscribeLink = "linkDescadastro";
+    public const string DeletionDate = "dataExclusao";
 
-    /// <summary>Todos os placeholders conhecidos pelo sistema.</summary>
-    public static IReadOnlyList<string> KnownPlaceholders { get; } = [Name, Link, Validity, Email];
+    /// <summary>
+    /// Todos os placeholders conhecidos pelo sistema. Os nomes não diferenciam maiúsculas: a fila
+    /// guarda os valores em minúsculas e a montagem do e-mail os procura do mesmo jeito.
+    /// </summary>
+    public static IReadOnlyList<string> KnownPlaceholders { get; } =
+        [Name, Link, Validity, Email, DaysWithoutAccess, UnsubscribeLink, DeletionDate];
 
     public const string BrandName = "MoneyManager";
 
@@ -202,6 +209,113 @@ public static class EmailTemplateCatalog
                 {
                     [Name] = "Maria",
                     [Email] = "maria@exemplo.com",
+                }),
+
+            [EmailType.InactivityReminder] = new(
+                EmailType.InactivityReminder,
+                "Lembrete de ausência",
+                AllowedPlaceholders: [Name, Link, DaysWithoutAccess, UnsubscribeLink],
+                RequiredPlaceholders: [UnsubscribeLink],
+                DefaultSubject: "Sentimos sua falta no MoneyManager",
+                DefaultMarkdown:
+                    """
+                    Olá, {{nome}}!
+
+                    Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager. Suas contas, transações e orçamentos continuam guardados do jeito que você deixou.
+
+                    Que tal dar uma olhada em como estão as suas finanças?
+
+                    [Entrar no MoneyManager]({{link}})
+
+                    Se não lembrar a senha, use "Esqueci minha senha" na tela de entrada.
+
+                    Não quer mais receber estes lembretes? [Desativar os lembretes]({{linkDescadastro}})
+                    """,
+                DefaultHtml:
+                    """
+                    <p>Olá, {{nome}}!</p>
+                    <p>Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager. Suas contas, transações e orçamentos continuam guardados do jeito que você deixou.</p>
+                    <p>Que tal dar uma olhada em como estão as suas finanças?</p>
+                    <p><a href="{{link}}">Entrar no MoneyManager</a></p>
+                    <p>Se não lembrar a senha, use &quot;Esqueci minha senha&quot; na tela de entrada.</p>
+                    <p>Não quer mais receber estes lembretes? <a href="{{linkDescadastro}}">Desativar os lembretes</a></p>
+                    """,
+                DefaultText:
+                    """
+                    Olá, {{nome}}!
+
+                    Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager. Suas contas, transações e orçamentos continuam guardados do jeito que você deixou.
+
+                    Que tal dar uma olhada em como estão as suas finanças? Entre pelo link abaixo:
+
+                    {{link}}
+
+                    Se não lembrar a senha, use "Esqueci minha senha" na tela de entrada.
+
+                    Não quer mais receber estes lembretes? Desative por este link: {{linkDescadastro}}
+                    """,
+                SampleValues: new Dictionary<string, string>
+                {
+                    [Name] = "Maria",
+                    [Link] = "https://moneymanager.com.br/login",
+                    [DaysWithoutAccess] = "45",
+                    [UnsubscribeLink] = "https://moneymanager.com.br/email-preferences/opt-out?token=exemplo",
+                }),
+
+            [EmailType.InactivityFinalNotice] = new(
+                EmailType.InactivityFinalNotice,
+                "Aviso final de inatividade",
+                AllowedPlaceholders: [Name, Link, DaysWithoutAccess, DeletionDate],
+                RequiredPlaceholders: [DeletionDate],
+                DefaultSubject: "Sua conta no MoneyManager pode ser excluída",
+                DefaultMarkdown:
+                    """
+                    Olá, {{nome}}!
+
+                    Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager, e contas sem uso por muito tempo podem ser excluídas.
+
+                    **A partir de {{dataExclusao}}, sua conta poderá ser excluída** com todos os dados: contas, transações, orçamentos e configurações. Depois disso, para voltar a usar o MoneyManager será preciso criar uma conta nova e começar do zero.
+
+                    Para manter sua conta, basta entrar antes dessa data:
+
+                    [Entrar no MoneyManager]({{link}})
+
+                    Se não lembrar a senha, use "Esqueci minha senha" na tela de entrada.
+
+                    Este aviso é enviado mesmo para quem desativou os lembretes, porque trata da sua conta.
+                    """,
+                DefaultHtml:
+                    """
+                    <p>Olá, {{nome}}!</p>
+                    <p>Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager, e contas sem uso por muito tempo podem ser excluídas.</p>
+                    <p><strong>A partir de {{dataExclusao}}, sua conta poderá ser excluída</strong> com todos os dados: contas, transações, orçamentos e configurações. Depois disso, para voltar a usar o MoneyManager será preciso criar uma conta nova e começar do zero.</p>
+                    <p>Para manter sua conta, basta entrar antes dessa data:</p>
+                    <p><a href="{{link}}">Entrar no MoneyManager</a></p>
+                    <p>Se não lembrar a senha, use &quot;Esqueci minha senha&quot; na tela de entrada.</p>
+                    <p>Este aviso é enviado mesmo para quem desativou os lembretes, porque trata da sua conta.</p>
+                    """,
+                DefaultText:
+                    """
+                    Olá, {{nome}}!
+
+                    Faz {{diasSemAcesso}} dias que você não acessa o MoneyManager, e contas sem uso por muito tempo podem ser excluídas.
+
+                    A partir de {{dataExclusao}}, sua conta poderá ser excluída com todos os dados: contas, transações, orçamentos e configurações. Depois disso, para voltar a usar o MoneyManager será preciso criar uma conta nova e começar do zero.
+
+                    Para manter sua conta, basta entrar antes dessa data pelo link abaixo:
+
+                    {{link}}
+
+                    Se não lembrar a senha, use "Esqueci minha senha" na tela de entrada.
+
+                    Este aviso é enviado mesmo para quem desativou os lembretes, porque trata da sua conta.
+                    """,
+                SampleValues: new Dictionary<string, string>
+                {
+                    [Name] = "Maria",
+                    [Link] = "https://moneymanager.com.br/login",
+                    [DaysWithoutAccess] = "60",
+                    [DeletionDate] = "22/02/2027",
                 }),
         };
 

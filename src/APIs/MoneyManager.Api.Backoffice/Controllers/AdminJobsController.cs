@@ -19,7 +19,8 @@ public sealed class AdminJobsController : ControllerBase
         "InvoiceImportWorker",
         "StatementImportWorker",
         "AssistantRetentionWorker",
-        "EmailOutboxWorker"
+        "EmailOutboxWorker",
+        "InactivityNoticeWorker"
     ];
 
     private readonly WorkerCommandQueueService _commandQueueService;

@@ -2,11 +2,12 @@
 
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
-import { Palette, DollarSign } from "lucide-react";
+import { Palette, DollarSign, Mail } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -19,7 +20,11 @@ import { MoneyInput } from "@/components/shared/money-input";
 import { ColorPicker } from "@/components/shared/color-picker";
 import { PageHeader } from "@/components/shared/page-header";
 import { CardGridSkeleton } from "@/components/shared/loading-skeleton";
-import { useSettings, useUpdateSettings } from "@/hooks/use-settings";
+import {
+  useSettings,
+  useUpdateInactivityReminders,
+  useUpdateSettings,
+} from "@/hooks/use-settings";
 import { useSettingsStore } from "@/stores/settings-store";
 import { currencies } from "@/config/currencies";
 
@@ -38,6 +43,7 @@ const THEMES = [
 export default function SettingsPage() {
   const { data: settings, isLoading } = useSettings();
   const update = useUpdateSettings();
+  const updateReminders = useUpdateInactivityReminders();
   const { setTheme } = useTheme();
   const setStoreCurrency = useSettingsStore((s) => s.setCurrency);
 
@@ -191,6 +197,35 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
+      {/* E-mails */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Mail className="h-4 w-4" />
+            E-mails
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <Label htmlFor="inactivity-reminders">
+                Lembretes quando eu ficar um tempo sem acessar
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                Enviamos um lembrete depois de 45 dias sem acesso. O aviso de que a conta
+                pode ser excluída por inatividade é enviado sempre, mesmo com os lembretes
+                desligados.
+              </p>
+            </div>
+            <Switch
+              id="inactivity-reminders"
+              checked={!settings.inactivityRemindersDisabledAt}
+              disabled={updateReminders.isPending}
+              onCheckedChange={(enabled) => updateReminders.mutate(enabled)}
+            />
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -41,6 +41,7 @@ app/
     confirm-email/  ← e-mail confirmation link (`?token=…`): confirms with or without a session and shows the result per error code
     forgot-password/ ← asks for the password reset link; always shows the same message (the API never reveals whether the account exists)
     reset-password/ ← password reset link (`?token=…`): new password with the registration rules, then `/login?senha-redefinida=1`; expired/used/invalid/other-address links offer a new link
+    email-preferences/opt-out/ ← inactivity reminder opt-out link (`?token=…`, spec 014): opens with or without a session, disables the reminders with a `POST` sent by the page (a plain `GET` changes nothing, so mail link scanners don't opt out by accident), works again on reopening and shows the expired/invalid link messages with the path to Settings → E-mails; without `token` it shows the invalid link message without calling the API
   (dashboard)/      ← route group: protected pages (require authentication)
     layout.tsx      ← client-side auth guard + main shell (sidebar, header, e-mail confirmation banner, mobile-nav); removes the legacy push service worker
     template.tsx
@@ -95,6 +96,7 @@ hooks/
   use-accounts.ts
   use-auth.ts       ← login, register, logout, `useForgotPassword` (no toast; the page shows the API message) and `useResetPassword` (ends a session open in this browser, then goes to `/login?senha-redefinida=1`)
   use-email-confirmation.ts ← confirm by token (`useConfirmEmail`, no session needed) and resend the link (`useResendEmailConfirmation`, shows the wait time on `429`)
+  use-email-preferences.ts ← inactivity reminder opt-out by the e-mail link token (`useInactivityReminderOptOut`, no session needed; refetches the settings on success)
   ...
 i18n/
   config.ts         ← next-intl configuration (locale list, default locale)
@@ -148,7 +150,7 @@ app/
     email-templates/ ← e-mail templates (spec 013): list (type, subject, default/edited, last change and author)
       [type]/       ← subject + Markdown editor with clickable placeholders, debounced server preview (HTML in a sandboxed iframe and plain text), save errors kept beside the form, test send; 403 shown as "Somente Admin"
     subscriptions/
-    user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"
+    user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"; absence notice columns and "Aviso final enviado" range (spec 014)
     assistant/
       layout.tsx    ← Dashboard / Configurações tabs (no chart import here)
       page.tsx      ← assistant Dashboard: period filter (7/30/90 days or custom, Brasília dates), KPIs vs previous period, alerts, charts, per-tool table, latest 👎 with comment (links to the detail)
@@ -575,7 +577,7 @@ Existing stores:
 
 There are two layers of route protection:
 
-**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only). A protected route opens with either `mm_access_token` or `mm_refresh_token` (the client renews the session); public routes redirect to `/` only with `mm_access_token`, except those also listed in `PUBLIC_PATHS_WITH_SESSION` (`/account-deleted`, `/confirm-email`, `/forgot-password`, `/reset-password`), which open with or without a session:
+**Layer 1 — `middleware.ts`** (edge, cookie-based, same-origin only). A protected route opens with either `mm_access_token` or `mm_refresh_token` (the client renews the session); public routes redirect to `/` only with `mm_access_token`, except those also listed in `PUBLIC_PATHS_WITH_SESSION` (`/account-deleted`, `/confirm-email`, `/email-preferences`, `/forgot-password`, `/reset-password`), which open with or without a session:
 
 ```typescript
 // middleware.ts already handles cookie-based redirects for same-origin deploys.
@@ -587,6 +589,7 @@ const PUBLIC_PATHS = [
   "/reset-password",
   "/account-deleted",
   "/confirm-email",
+  "/email-preferences",
   "/my-new-public-page",   // ← add here
 ];
 ```

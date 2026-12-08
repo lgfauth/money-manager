@@ -15,6 +15,12 @@ Quem cria a conta tem 7 dias para confirmar o e-mail. Passado esse prazo sem con
 ### 🔑 Recuperar a senha pelo e-mail
 Esqueceu a senha? Na tela de entrada, clique em **Esqueci minha senha** e informe o seu e-mail: enviamos um link, válido por 1 hora, para você criar uma nova senha sozinho. Depois de salvar, é só entrar com a senha nova. Por segurança, os outros aparelhos conectados à sua conta precisam entrar de novo, e você recebe um e-mail avisando que a senha foi alterada.
 
+### 🔔 Lembretes por e-mail nas configurações
+Em **Configurações**, o novo cartão **E-mails** permite ligar ou desligar os lembretes que enviamos quando você passa um tempo sem acessar o MoneyManager. Eles vêm ligados e podem ser desligados ou religados a qualquer momento. O aviso de que a conta pode ser excluída por inatividade continua sendo enviado mesmo com os lembretes desligados.
+
+### 📭 Desativar lembretes direto pelo e-mail
+Os lembretes de ausência trazem um link para desativá-los: basta abri-lo, mesmo sem estar logado, e os lembretes são desativados na hora, sem precisar entrar na conta. O link vale por 90 dias e pode ser aberto de novo sem problema. Para voltar a receber os lembretes, use o cartão **E-mails** em **Configurações**.
+
 ---
 
 ## 🐛 Correções e melhorias

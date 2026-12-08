@@ -15,7 +15,8 @@ public sealed class AdminObservabilityController : ControllerBase
     [
         ("ScheduledTransactionWorker", "RecurringTransactions"),
         ("CreditCardInvoiceWorker", "CreditCardInvoiceStatus"),
-        ("AssistantRetentionWorker", "AssistantRetention")
+        ("AssistantRetentionWorker", "AssistantRetention"),
+        ("InactivityNoticeWorker", "InactivityNotices")
     ];
 
     private readonly MongoContext _mongoContext;

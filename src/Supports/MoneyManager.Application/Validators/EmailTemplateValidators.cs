@@ -58,7 +58,7 @@ public partial class EmailTemplateUpdateValidator : AbstractValidator<EmailTempl
         CheckField(nameof(request.Markdown), "conteúdo", request.Markdown ?? string.Empty);
 
         var bodyPlaceholders = EmailRenderer.FindPlaceholders(request.Markdown ?? string.Empty);
-        foreach (var required in definition.RequiredPlaceholders.Where(r => !bodyPlaceholders.Contains(r)))
+        foreach (var required in definition.RequiredPlaceholders.Where(r => !bodyPlaceholders.Contains(r, StringComparer.OrdinalIgnoreCase)))
         {
             // ValidationFailure direto, sem passar pelo formatador de mensagens (as chaves seriam lidas como variáveis)
             context.AddFailure(new ValidationFailure(

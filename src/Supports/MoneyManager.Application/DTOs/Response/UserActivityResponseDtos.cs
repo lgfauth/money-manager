@@ -30,6 +30,18 @@ public class UserActivityItemResponseDto
 
     /// <summary>Dias completos (períodos de 24 h) desde o último acesso, no momento da consulta.</summary>
     public int? DaysWithoutAccess { get; set; }
+
+    /// <summary>Lembrete de ausência do ciclo atual (especificação 014); vazio se não houve.</summary>
+    public DateTime? ReminderSentAt { get; set; }
+
+    /// <summary>Aviso final de ausência do ciclo atual; vazio se não houve.</summary>
+    public DateTime? FinalNoticeSentAt { get; set; }
+
+    /// <summary>A partir de quando a conta pode ser excluída (data do aviso final + prazo, a mesma do e-mail).</summary>
+    public DateTime? DeletionEligibleAt { get; set; }
+
+    /// <summary>Desde quando a pessoa desativou os lembretes de ausência; vazio se estão ativos.</summary>
+    public DateTime? InactivityRemindersDisabledAt { get; set; }
 }
 
 /// <summary>Resumo da página de uso; considera a busca, mas não a faixa.</summary>

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using MoneyManager.Observability;
 using TransactionSchedulerWorker.WorkerHost.Options;
 using TransactionSchedulerWorker.WorkerHost.Services;
@@ -50,6 +51,13 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         services
+            .AddOptions<InactivityNoticeScheduleOptions>()
+            .Bind(configuration.GetSection(InactivityNoticeScheduleOptions.SectionName))
+            // Marcos, limite ou horário fora da faixa mudariam quem recebe e-mail: o Worker nem sobe
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<InactivityNoticeScheduleOptions>, InactivityNoticeScheduleOptionsValidation>();
+
+        services
             .AddOptions<BankSyncOptions>()
             .Bind(configuration.GetSection(BankSyncOptions.SectionName))
             .ValidateOnStart();
@@ -83,6 +91,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<StatementImportProcessor>();
         services.AddScoped<AssistantRetentionProcessor>();
         services.AddScoped<EmailOutboxProcessor>();
+        services.AddScoped<InactivityNoticeProcessor>();
 
         services.AddHostedService<ScheduledTransactionWorker>();
         services.AddHostedService<CreditCardInvoiceWorker>();
@@ -93,6 +102,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<StatementImportWorker>();
         services.AddHostedService<AssistantRetentionWorker>();
         services.AddHostedService<EmailOutboxWorker>();
+        services.AddHostedService<InactivityNoticeWorker>();
 
         return services;
     }

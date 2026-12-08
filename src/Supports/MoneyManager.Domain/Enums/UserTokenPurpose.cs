@@ -8,4 +8,10 @@ public enum UserTokenPurpose
 
     /// <summary>Recuperação de senha.</summary>
     PasswordReset,
+
+    /// <summary>
+    /// Desativação dos lembretes de ausência pelo link do e-mail (especificação 014): pode ser usado
+    /// mais de uma vez enquanto válido e não invalida os anteriores ao ser emitido.
+    /// </summary>
+    InactivityReminderOptOut,
 }

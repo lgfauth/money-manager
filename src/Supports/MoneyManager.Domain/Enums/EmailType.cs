@@ -19,5 +19,11 @@ public enum EmailType
     PasswordChanged,
 
     /// <summary>Aviso, ao endereço antigo, de que o e-mail da conta foi trocado.</summary>
-    EmailChangedNotice
+    EmailChangedNotice,
+
+    /// <summary>Lembrete de ausência (45 dias sem acesso), com link para desativar os lembretes.</summary>
+    InactivityReminder,
+
+    /// <summary>Aviso final de inatividade (60 dias sem acesso), com a data a partir da qual a conta pode ser excluída.</summary>
+    InactivityFinalNotice
 }

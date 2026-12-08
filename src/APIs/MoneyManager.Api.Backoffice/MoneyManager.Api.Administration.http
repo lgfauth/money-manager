@@ -26,8 +26,15 @@ Accept: application/json
 
 ###
 
+# Aviso final de ausência do ciclo atual enviado (especificação 014), pela data de exclusão
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity?range=finalNoticeSent
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
 # Templates de e-mail (especificação 013). Tipos: EmailConfirmation, PasswordReset,
-# PasswordChanged, EmailChangedNotice. Leitura e pré-visualização: qualquer papel;
+# PasswordChanged, EmailChangedNotice, InactivityReminder e InactivityFinalNotice (014). Leitura e pré-visualização: qualquer papel;
 # edição e envio de teste: admin.
 
 GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates

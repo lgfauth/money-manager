@@ -183,6 +183,19 @@ public class EmailConfirmationEnforcementMiddlewareTests
         Assert.True(EmailConfirmationEnforcementMiddleware.RequiresConfirmedEmail(context));
     }
 
+    [Theory]
+    [InlineData(nameof(EmailPreferencesController.OptOut))]
+    [InlineData(nameof(EmailPreferencesController.OneClick))]
+    [InlineData(nameof(EmailPreferencesController.OneClickPage))]
+    public void RequiresConfirmedEmail_OnAnonymousEmailPreferences_ShouldBeFalse(string action)
+    {
+        // Arrange — o link de desativação aberto com a sessão de uma conta bloqueada
+        var context = CreateContext(authenticated: true, ActionMetadata(typeof(EmailPreferencesController), action));
+
+        // Act & Assert
+        Assert.False(EmailConfirmationEnforcementMiddleware.RequiresConfirmedEmail(context));
+    }
+
     [Fact]
     public void AllowUnconfirmedEmail_ShouldBeOnlyOnTheExceptionRoutes()
     {

@@ -82,6 +82,50 @@ public class EmailOutboxProcessingServiceTests
         Assert.Equal("Confirme seu e-mail no MoneyManager", message.Subject);
         Assert.Contains($"href=\"https://moneymanager.com.br/confirm-email?token={Token}\"", message.Html);
         Assert.Contains(Token, message.Text);
+        Assert.Null(message.Headers);
+    }
+
+    [Fact]
+    public async Task ProcessPendingAsync_WithHeaders_ShouldSendThemAndRenderTheReminder()
+    {
+        // Arrange — a fila guarda os nomes dos placeholders em minúsculas
+        var headers = new Dictionary<string, string>
+        {
+            ["List-Unsubscribe"] = $"<https://api.moneymanager.com.br/api/email-preferences/inactivity-reminders/one-click?token={Token}>",
+            ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click",
+        };
+        var item = Claim(new EmailOutboxItem
+        {
+            UserId = UserId,
+            ToEmail = Recipient,
+            Type = EmailType.InactivityReminder,
+            Status = EmailOutboxStatus.Sending,
+            Attempts = 1,
+            SendingStartedAt = Now,
+            Placeholders = new Dictionary<string, string>
+            {
+                ["nome"] = "Maria",
+                ["link"] = "https://moneymanager.com.br/login",
+                ["diassemacesso"] = "45",
+                ["linkdescadastro"] = $"https://moneymanager.com.br/email-preferences/opt-out?token={Token}",
+            },
+            Headers = headers,
+        });
+        EmailMessage? message = null;
+        _sender.SendAsync(Arg.Do<EmailMessage>(m => message = m), Arg.Any<CancellationToken>()).Returns(EmailSendResult.Sent());
+
+        // Act
+        var summary = await _service.ProcessPendingAsync(Now, Settings, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(1, summary.Sent);
+        await _outbox.Received(1).MarkSentAsync(item.Id, Now);
+        Assert.NotNull(message);
+        Assert.Equal(headers, message!.Headers);
+        Assert.Equal(EmailType.InactivityReminder, message.Type);
+        Assert.Contains("Faz 45 dias", message.Html);
+        Assert.Contains($"href=\"https://moneymanager.com.br/email-preferences/opt-out?token={Token}\"", message.Html);
+        Assert.Contains($"https://moneymanager.com.br/email-preferences/opt-out?token={Token}", message.Text);
     }
 
     [Fact]

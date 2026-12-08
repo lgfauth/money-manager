@@ -21,6 +21,9 @@ public interface IUserActivityAdminService
 /// dias caem em uma só faixa: últimos 30 = acesso a partir de agora − 30d; 30 a 45 = de agora − 45d
 /// (inclusivo) a agora − 30d (exclusivo); 45 a 60 = de agora − 60d a agora − 45d; mais de 60 =
 /// antes de agora − 60d. Quem não tem presença só aparece em "sem registro" e em "todos".
+/// "Aviso final enviado" lista quem recebeu o aviso final de ausência do ciclo atual (especificação
+/// 014), de quem pode ser excluído primeiro para o último. As datas dos avisos de cada usuário só
+/// aparecem quando são do ciclo atual.
 /// </summary>
 public class UserActivityAdminService : IUserActivityAdminService
 {
@@ -30,6 +33,7 @@ public class UserActivityAdminService : IUserActivityAdminService
     public const string Range45To60 = "45to60";
     public const string RangeOver60 = "over60";
     public const string RangeNoRecord = "noRecord";
+    public const string RangeFinalNoticeSent = "finalNoticeSent";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _timeProvider;
@@ -89,6 +93,7 @@ public class UserActivityAdminService : IUserActivityAdminService
         Range45To60 => new() { Search = search, LastAccessFromUtc = nowUtc.AddDays(-60), LastAccessBeforeUtc = nowUtc.AddDays(-45) },
         RangeOver60 => new() { Search = search, LastAccessBeforeUtc = nowUtc.AddDays(-60) },
         RangeNoRecord => new() { Search = search, OnlyWithoutPresence = true },
+        RangeFinalNoticeSent => new() { Search = search, OnlyFinalNoticeSent = true },
         null or RangeAll => new() { Search = search },
         _ => throw new ArgumentException($"Faixa desconhecida: {range}", nameof(range)),
     };
@@ -127,6 +132,10 @@ public class UserActivityAdminService : IUserActivityAdminService
             LastAccessAt = presence?.LastAccessAt,
             LastPlatform = presence?.LastPlatform.ToString(),
             DaysWithoutAccess = presence is null ? null : DaysWithoutAccess(presence.LastAccessAt, nowUtc),
+            ReminderSentAt = record.ReminderSentAt,
+            FinalNoticeSentAt = record.FinalNoticeSentAt,
+            DeletionEligibleAt = record.DeletionEligibleAt,
+            InactivityRemindersDisabledAt = record.InactivityRemindersDisabledAt,
         };
     }
 }

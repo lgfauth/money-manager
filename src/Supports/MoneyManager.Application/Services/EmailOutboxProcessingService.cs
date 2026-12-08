@@ -8,7 +8,7 @@ namespace MoneyManager.Application.Services;
 /// <summary>
 /// Processamento da fila de e-mails pelo Worker: devolve itens presos, reserva os itens vencidos um
 /// a um (claim atômico), monta o e-mail com o template gravado em <c>email_templates</c> (ou o padrão
-/// do código, se não houver) e envia pelo <see cref="IEmailSender"/>.
+/// do código, se não houver) e envia pelo <see cref="IEmailSender"/>, com os cabeçalhos extras do item.
 /// Erro temporário agenda nova tentativa com espera crescente até <see cref="EmailOutboxProcessingSettings.MaxAttempts"/>;
 /// recusa definitiva do provedor encerra o item na hora. Logs e passos do processo levam só tipo,
 /// ID do item e ID do usuário — nunca endereço, token ou conteúdo.
@@ -159,7 +159,7 @@ public class EmailOutboxProcessingService : IEmailOutboxProcessingService
             var stored = await _unitOfWork.EmailTemplates.GetAsync(item.Type);
             var rendered = EmailRenderer.Render(EmailTemplateCatalog.ContentOrDefault(item.Type, stored), item.Placeholders);
             result = await _emailSender.SendAsync(
-                new EmailMessage(item.Id, item.UserId, item.Type, item.ToEmail, rendered.Subject, rendered.Html, rendered.Text),
+                new EmailMessage(item.Id, item.UserId, item.Type, item.ToEmail, rendered.Subject, rendered.Html, rendered.Text, item.Headers),
                 cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

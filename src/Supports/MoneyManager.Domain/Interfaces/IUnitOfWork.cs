@@ -10,7 +10,7 @@ public interface IUnitOfWork : IDisposable
     ITransactionRepository Transactions { get; }
     IRepository<Budget> Budgets { get; }
     IRepository<RecurringTransaction> RecurringTransactions { get; }
-    IRepository<UserSettings> UserSettings { get; }
+    IUserSettingsRepository UserSettings { get; }
     IRepository<UserReport> UserReports { get; }
     ICreditCardRepository CreditCards { get; }
     ICreditCardInvoiceRepository CreditCardInvoices { get; }
@@ -33,5 +33,6 @@ public interface IUnitOfWork : IDisposable
     IEmailOutboxRepository EmailOutbox { get; }
     IEmailTemplateRepository EmailTemplates { get; }
     IUserTokenRepository UserTokens { get; }
+    IUserInactivityNoticeRepository UserInactivityNotices { get; }
     Task<int> SaveChangesAsync();
 }

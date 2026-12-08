@@ -27,6 +27,18 @@ public class EmailSenderTests
         Html: $"<p><a href=\"https://moneymanager.com.br/reset-password?token={Token}\">Criar</a></p>",
         Text: $"https://moneymanager.com.br/reset-password?token={Token}");
 
+    private const string UnsubscribeToken = "token-descadastro-sigiloso-456";
+
+    private static readonly EmailMessage MessageWithHeaders = Message with
+    {
+        Type = EmailType.InactivityReminder,
+        Headers = new Dictionary<string, string>
+        {
+            ["List-Unsubscribe"] = $"<https://api.moneymanager.com.br/api/email-preferences/inactivity-reminders/one-click?token={UnsubscribeToken}>",
+            ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click",
+        },
+    };
+
     private static readonly EmailOptions ResendOptions = new()
     {
         Provider = EmailOptions.ResendProvider,
@@ -69,6 +81,25 @@ public class EmailSenderTests
         Assert.Equal(Message.Subject, root.GetProperty("subject").GetString());
         Assert.Equal(Message.Html, root.GetProperty("html").GetString());
         Assert.Equal(Message.Text, root.GetProperty("text").GetString());
+        Assert.False(root.TryGetProperty("headers", out _));
+    }
+
+    [Fact]
+    public async Task Resend_WithHeaders_ShouldSendThemInTheHeadersField()
+    {
+        // Arrange
+        var (sender, handler, logger) = CreateResend(HttpStatusCode.OK);
+
+        // Act
+        var result = await sender.SendAsync(MessageWithHeaders, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(EmailSendStatus.Sent, result.Status);
+        using var body = JsonDocument.Parse(handler.Body!);
+        var headers = body.RootElement.GetProperty("headers");
+        Assert.Equal(MessageWithHeaders.Headers!["List-Unsubscribe"], headers.GetProperty("List-Unsubscribe").GetString());
+        Assert.Equal("List-Unsubscribe=One-Click", headers.GetProperty("List-Unsubscribe-Post").GetString());
+        Assert.DoesNotContain(logger.Entries, entry => entry.Contains(UnsubscribeToken));
     }
 
     [Theory]
@@ -208,6 +239,24 @@ public class EmailSenderTests
         Assert.Contains("PasswordReset", entry);
         Assert.Contains(Message.OutboxItemId, entry);
         Assert.Contains("user-1", entry);
+        AssertNoPersonalData(logger);
+    }
+
+    [Fact]
+    public async Task Log_WithHeaders_ShouldLogOnlyTheHeaderNames()
+    {
+        // Arrange
+        var logger = new ListLogger<LogEmailSender>();
+        var sender = new LogEmailSender(logger);
+
+        // Act
+        await sender.SendAsync(MessageWithHeaders, CancellationToken.None);
+
+        // Assert — o valor do List-Unsubscribe tem o token de desativação
+        var entry = Assert.Single(logger.Entries);
+        Assert.Contains("List-Unsubscribe, List-Unsubscribe-Post", entry);
+        Assert.DoesNotContain(UnsubscribeToken, entry);
+        Assert.DoesNotContain("One-Click", entry);
         AssertNoPersonalData(logger);
     }
 

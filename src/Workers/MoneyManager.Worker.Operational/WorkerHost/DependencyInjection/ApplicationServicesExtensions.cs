@@ -1,7 +1,10 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Services.Assistant;
+using MoneyManager.Application.Services.Email;
 using MoneyManager.Domain.Interfaces;
 using MoneyManager.Infrastructure.Data;
 using MoneyManager.Infrastructure.Observability;
@@ -66,6 +69,15 @@ internal static class ApplicationServicesExtensions
         // fala com o Resend) e o processamento da fila
         services.AddEmailSender(configuration);
         services.AddScoped<IEmailOutboxProcessingService, EmailOutboxProcessingService>();
+
+        // Avisos de ausência para usuários inativos (InactivityNoticeWorker, especificação 014): seleção,
+        // reserva no controle, token de desativação do lembrete e gravação na fila de e-mails. Os links
+        // usam Email:WebBaseUrl e Email:ApiBaseUrl, já validados pelo AddEmailSender.
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<EmailOptions>>().Value);
+        services.AddScoped<IEmailOutboxService, EmailOutboxService>();
+        services.AddScoped<IUserTokenService, UserTokenService>();
+        services.AddScoped<IInactivityNoticeService, InactivityNoticeService>();
 
         return services;
     }

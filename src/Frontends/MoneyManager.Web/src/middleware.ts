@@ -9,6 +9,7 @@ const PUBLIC_PATHS = [
   "/reset-password",
   "/account-deleted",
   "/confirm-email",
+  "/email-preferences",
 ];
 
 // Rotas públicas que também abrem com sessão (as demais levam o usuário logado ao início).
@@ -16,6 +17,7 @@ const PUBLIC_PATHS = [
 const PUBLIC_PATHS_WITH_SESSION = [
   "/account-deleted",
   "/confirm-email",
+  "/email-preferences",
   "/forgot-password",
   "/reset-password",
 ];

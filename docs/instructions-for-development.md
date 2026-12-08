@@ -173,7 +173,7 @@ financeiras do usuário autenticado. Controllers atuais:
 `CreditCards`, `CreditCardTransactions`, `CreditCardInvoiceImports`, `AccountStatementImports`, `RecurringTransactions`, `Reports`, `Dashboard`,
 `FinancialHealth`, `BankConnections`, `Subscriptions`, `Receipts`, `Documents`,
 `Onboarding`, `Settings`, `UserReports`, `AccountDeletion`, `Webhooks`, `Admin`, `Assistant`,
-`AssistantConversations`, `AssistantActions`.
+`AssistantConversations`, `AssistantActions`, `EmailPreferences`.
 
 Destaques:
 
@@ -264,6 +264,23 @@ Destaques:
   vencido), então dois cliques no mesmo link não o consomem duas vezes. O MongoDB apaga cada token
   7 dias depois de `expiresAt` (índice TTL `expiresAt_ttl`), para um link vencido ainda ser
   reconhecido como vencido. Nenhum log registra token ou endereço.
+- **Desativação dos lembretes de ausência sem login** (`InactivityReminderOptOutService`,
+  `EmailPreferencesController`, especificação 014) — o link do lembrete leva um token da
+  finalidade `InactivityReminderOptOut`, emitido por `IUserTokenService.IssueReusableAsync`
+  (válido por 90 dias, `InactivityReminderOptOutService.TokenValidity`). Diferente dos demais, ele
+  não invalida os anteriores ao ser emitido e não é consumido: `ValidateReusableAsync` só recusa
+  token desconhecido, de outra finalidade, invalidado (`token_invalid`) ou vencido
+  (`token_expired`), então o mesmo link funciona mais de uma vez. Token de conta excluída ou
+  inexistente também é `token_invalid`. A desativação usa
+  `IUserSettingsRepository.DisableInactivityRemindersAsync` (mantém a data original). Rotas
+  anônimas (não passam pelo bloqueio de e-mail não confirmado), com o rate limit próprio
+  `email-preferences` (`EmailPreferencesRateLimiterPolicy`: 20 por minuto por IP, separado do
+  `auth`, que é global): `POST api/email-preferences/inactivity-reminders/opt-out` (`{ token }`,
+  chamado pela página do Web `/email-preferences/opt-out?token=…`, montada por
+  `BuildOptOutPageLink`), `POST api/email-preferences/inactivity-reminders/one-click?token=…`
+  (cancelamento em um clique do cabeçalho `List-Unsubscribe-Post`, sempre `200` sem corpo para não
+  revelar se o token vale) e `GET` na mesma rota, que só redireciona para a página do Web. Logs
+  só com o ID do usuário ou o código da recusa.
 - **Categorias padrão** (`POST /api/categories/defaults`, `CategoryService.CreateDefaultsAsync`):
   cria as categorias da lista `DefaultCategorySeed` (`Domain/Seeds`) que o usuário ainda não
   tem — mesmo nome e tipo, sem diferenciar acentos e maiúsculas —, reativa as padrão excluídas
@@ -548,7 +565,7 @@ Destaques:
   (`transactions`, `credit_card_transactions`, `credit_card_invoices`), cadastros (`accounts`,
   `credit_cards`, `categories`, `budgets`) e demais dados (`user_settings`,
   `financial_health_settings`, `patrimony_buckets`, `monthly_snapshots`, `subscriptions`,
-  `user_reports`, `user_presences`, `email_outbox`, `user_tokens`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
+  `user_reports`, `user_presences`, `email_outbox`, `user_tokens`, `user_inactivity_notices`) e, por fim, o assistente (`assistant_pending_actions`, `assistant_messages`,
   `assistant_conversations`). O usuário é apagado por último; se uma etapa falhar, ele é mantido e a
   exclusão pode ser repetida até concluir (não há transação entre coleções). O registro da
   assinatura é apagado, mas a cobrança no provedor de pagamento não é cancelada: quando há
@@ -591,9 +608,10 @@ Destaques:
 - **Fila de comandos de worker** (`WorkerCommandQueueService`) — enfileira
   `run-now`/`pause`/`resume` para os workers via MongoDB (`AdminJobsController`:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
-  `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`, `EmailOutboxWorker`). A tela de jobs lista os jobs do catálogo
+  `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`, `EmailOutboxWorker`,
+  `InactivityNoticeWorker`). A tela de jobs lista os jobs do catálogo
   `JobCatalog` do `AdminObservabilityController` (`ScheduledTransactionWorker`,
-  `CreditCardInvoiceWorker` e `AssistantRetentionWorker`).
+  `CreditCardInvoiceWorker`, `AssistantRetentionWorker` e `InactivityNoticeWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
 - **Limpeza de dados órfãos** (`AdminMaintenanceController` →
   `OrphanUserDataCleanupService`, na Application) — órfão é o documento de uma coleção de
@@ -619,6 +637,14 @@ Destaques:
   30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro) considera a busca, mas não a
   faixa. `noRecordSince` traz a criação do registro de presença mais antigo, para exibir "Sem
   registro desde"; parâmetros inválidos → `400` com os erros do `UserActivityListRequestValidator`.
+  Avisos de ausência (especificação 014): cada item traz `reminderSentAt`, `finalNoticeSentAt`
+  e `deletionEligibleAt` do ciclo atual e `inactivityRemindersDisabledAt` (das configurações). A
+  mesma agregação faz `$lookup` em `user_inactivity_notices` e `user_settings` (só esses campos) e
+  descarta as datas de um ciclo anterior. Um ciclo é anterior quando o último acesso é posterior a
+  `cycleAccessAt`, ou seja, a pessoa voltou a acessar depois do aviso. A faixa `finalNoticeSent`
+  lista só quem tem o aviso final do ciclo atual, ordenado por `deletionEligibleAt` (quem pode ser
+  excluído primeiro vem antes), e o total e a paginação respeitam a faixa. As outras faixas, a
+  ordem delas e o resumo não mudam.
 - **Templates de e-mail** (`AdminEmailTemplatesController` → `EmailTemplateAdminService`, na
   Application; especificação 013) — `/api/admin/email-templates`, um template por `EmailType` na
   coleção `email_templates`. `GET` (lista) e `GET /{type}` (detalhe com o Markdown), com o
@@ -723,6 +749,7 @@ sobre Application + Infrastructure. Cada worker tem um par
 | `InvoiceImportWorker` | `InvoiceImport` | Processa a fila de importações de fatura de cartão por IA (`InvoiceImportProcessor` → `InvoiceImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 | `StatementImportWorker` | `StatementImport` | Processa a fila de importações de extrato de conta em PDF, imagens ou planilha por IA (`StatementImportProcessor` → `StatementImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 | `EmailOutboxWorker` | `EmailOutbox` | Envia os e-mails da fila `email_outbox` pelo provedor de `Email:Provider` (`EmailOutboxProcessor` → `EmailOutboxProcessingService`); verifica a fila a cada 15 s e só registra execução quando há trabalho |
+| `InactivityNoticeWorker` | `InactivityNotices` | Uma vez por dia (10:00 de Brasília), enfileira os avisos de ausência para usuários inativos: lembrete aos 45 dias e aviso final aos 60, até 50 e-mails por execução (`InactivityNoticeProcessor` → `InactivityNoticeService`) |
 
 Destaques:
 
@@ -743,6 +770,27 @@ Destaques:
   então uma execução interrompida é concluída na seguinte.
 - O registro em `worker_process_logs` leva só o prazo, o corte e as contagens.
 - Aceita `run-now`, `pause` e `resume` pelo Backoffice, como os demais.
+
+**Avisos de ausência para usuários inativos** (`InactivityNoticeWorker`, especificação 014; opções
+na seção `InactivityNoticeSchedule`):
+
+- Horário e fuso (`Hour` 10, `Minute` 0, `TimeZoneId` de Brasília, `LoopDelaySeconds` 60) e as
+  regras: `ReminderDays` (45), `FinalNoticeDays` (60, maior que o do lembrete),
+  `MinDaysBetweenNotices` (7), `DeletionGraceDays` (15) e `MaxEmailsPerRun` (50, até 1000). Valores
+  fora da faixa ou fuso desconhecido impedem a subida do Worker, com a mensagem
+  `InactivityNoticeSchedule:<campo> ...` (`InactivityNoticeScheduleOptionsValidation`).
+- `InactivityNoticeProcessor` monta as regras (`InactivityNoticeSettings`) e chama
+  `IInactivityNoticeService.ProcessAsync` com o instante atual. O registro em
+  `worker_process_logs` leva só as regras e as contagens (`remindersQueued`, `finalNoticesQueued`,
+  `pendingForNextRun`, `failures`); falhas ao enfileirar entram como aviso e voltam a ser
+  candidatas na execução seguinte. Nunca registra e-mail, nome ou token.
+- Roda uma vez por dia: na subida do Worker e a cada mudança de horário ou fuso pelo Backoffice, o
+  horário vencido mais recente vira a referência sem rodar (`DailyRunTracker`), então mudar o
+  horário não dispara uma execução antes do horário novo. A reserva no controle impede envio em
+  dobro mesmo com `run-now` repetido.
+- Aceita `run-now`, `pause` e `resume` pelo Backoffice; pausado, não envia e recusa o `run-now`.
+- Os links dos e-mails usam `Email:WebBaseUrl` (login e página de desativação) e
+  `Email:ApiBaseUrl` (cancelamento em um clique do `List-Unsubscribe`).
 
 **Importação de fatura de cartão** (`InvoiceImportWorker`, opções na seção `InvoiceImport`):
 
@@ -847,8 +895,9 @@ mesmos padrões da fatura; especificação 011):
 `EmailOutbox` e do provedor na seção `Email`):
 
 - A API nunca envia e-mail: grava um item pendente em `email_outbox` pelo `IEmailOutboxService`
-  (tipo, usuário, destinatário e valores dos placeholders permitidos para o tipo). Só o Worker fala
-  com o provedor.
+  (tipo, usuário, destinatário, valores dos placeholders permitidos para o tipo, com o nome em
+  minúsculas, e cabeçalhos extras opcionais, como o `List-Unsubscribe` dos lembretes de ausência).
+  Só o Worker fala com o provedor.
 - Cada ciclo: itens em `Sending` há mais de `StuckAfterMinutes` (10) voltam para `Pending` ou, se
   já usaram `MaxAttempts` tentativas, viram `Failed`; depois reserva atomicamente até
   `MaxItemsPerCycle` (20) itens `Pending` com `NextAttemptAt` vencido (`ClaimNextDueAsync`, um
@@ -858,9 +907,10 @@ mesmos padrões da fatura; especificação 011):
   (`EmailRenderer`: valores escapados no HTML, cabeçalho e rodapé fixos) e envia pelo
   `IEmailSender`. Enviado → `Sent`, com `SentAt`; recusa definitiva do provedor (4xx exceto 429) →
   `Failed` na hora; erro temporário (rede, tempo esgotado, 429, 5xx) → volta para `Pending` com
-  espera de 1, 5, 15 e 60 minutos (depois, 60) até `MaxAttempts` (5), quando vira `Failed`. Ao
-  enviar ou falhar de vez, os valores dos placeholders (que podem conter link com token) são
-  apagados do item. Desligamento do host devolve o item à fila sem contar a tentativa.
+  espera de 1, 5, 15 e 60 minutos (depois, 60) até `MaxAttempts` (5), quando vira `Failed`. Os
+  cabeçalhos extras do item vão no campo `headers` do Resend; o provedor `Log` registra só os nomes
+  deles. Ao enviar ou falhar de vez, os valores dos placeholders e os cabeçalhos (que podem conter
+  link com token) são apagados do item. Desligamento do host devolve o item à fila sem contar a tentativa.
 - O MongoDB apaga cada item 30 dias após a criação (índice TTL `createdAt_ttl`). A coleção está em
   `UserDataCollections` (exclusão de conta e limpeza de órfãos).
 - Logs e `worker_process_logs` só com tipo, ID do item, ID do usuário, tentativas e motivo (ex.:
@@ -882,6 +932,11 @@ utilitários de privacidade de valores), `src/stores` (Zustand: `auth-store`, `u
 
 Padrões: React Query para dados do servidor, Zustand para estado de UI,
 react-hook-form + zod para formulários, Tailwind 4 para estilo.
+
+**Configurações** (`/settings`): preferências financeiras e aparência salvas por
+`PUT /api/settings` (`useUpdateSettings`) e o cartão **E-mails**, com o interruptor dos lembretes de
+ausência (especificação 014). O interruptor usa `useUpdateInactivityReminders`
+(`PUT /api/settings/inactivity-reminders`): muda na hora e volta ao valor anterior se a API recusar.
 
 **Assistente financeiro** (especificação 009): `AssistantLauncher`, montado no layout
 `(dashboard)`, mostra um botão fixo (no celular, acima do botão de novo lançamento; no desktop,
@@ -937,7 +992,11 @@ recomendação de backup), E-mails (templates), Assinaturas, Uso dos usuários e
   último acesso (com hora, em Brasília), dias sem acesso — colorido pela faixa, com os mesmos
   limites da API a partir do momento da consulta — e plataforma. Usuário sem presença ocupa as
   colunas de uso com "Sem registro desde DD/MM/AAAA" (`noRecordSince`) ou "Sem registro", em
-  destaque neutro, diferente do de inatividade.
+  destaque neutro, diferente do de inatividade. Avisos de ausência (especificação 014): colunas
+  "Lembrete" e "Aviso final" (data e hora do ciclo atual) e "Exclusão a partir de" (data), com "—"
+  quando não houver; quem desativou os lembretes tem "Desativados em DD/MM/AAAA" na coluna do
+  lembrete. A faixa "Aviso final enviado" (`finalNoticeSent`) lista só quem recebeu o aviso final do
+  ciclo atual, ordenado pela data de exclusão.
 
 - **Assistente → Dashboard** (`/assistant`):
   - filtro de 7, 30 ou 90 dias ou personalizado, em datas de Brasília, agrupado por dia ou semana;
@@ -1002,15 +1061,19 @@ A revisão da importação de extrato (especificação 011; usada pelo `AccountS
 As regras podem ser reaplicadas sobre o mesmo job, como na confirmação, sem acumular alertas.
 O envio de e-mail (especificação 013) fica em `Services/Email/`: `IEmailSender` (contrato do
 provedor, com `EmailMessage` e `EmailSendResult` — enviado, falha temporária ou definitiva),
-`EmailOptions` (seção `Email`: provedor `Log` ou `Resend`, chave do Resend, remetente e URL base do
-Web, com `GetValidationErrors`), `EmailTemplateCatalog` (por `EmailType`: placeholders permitidos e
-obrigatórios — `{{nome}}`, `{{link}}`, `{{validade}}`, `{{email}}` —, assunto e corpo padrão em
-Markdown, HTML e texto, dados de exemplo, o layout fixo e `ContentOrDefault`, que escolhe entre o
-template gravado e o padrão), `EmailRenderer` (substituição em uma passada; no HTML os valores são
-escapados, mantendo acentos), `EmailTemplateMarkdown` (`EmailTemplateDraft` e a proteção dos
+`EmailOptions` (seção `Email`: provedor `Log` ou `Resend`, chave do Resend, remetente, URL base do
+Web e `ApiBaseUrl` — URL pública da API Operacional, usada no cancelamento em um clique dos lembretes
+de ausência —, com `GetValidationErrors`), `EmailTemplateCatalog` (por `EmailType`: placeholders
+permitidos e obrigatórios — `{{nome}}`, `{{link}}`, `{{validade}}`, `{{email}}`, `{{diasSemAcesso}}`,
+`{{linkDescadastro}}` e `{{dataExclusao}}` —, assunto e corpo padrão em Markdown, HTML e texto, dados
+de exemplo, o layout fixo e `ContentOrDefault`, que escolhe entre o template gravado e o padrão; os
+lembretes de ausência exigem `{{linkDescadastro}}` e o aviso final exige `{{dataExclusao}}` e não
+aceita `{{linkDescadastro}}`), `EmailRenderer` (substituição em uma passada, sem diferenciar
+maiúsculas no nome do placeholder; no HTML os valores são escapados, mantendo acentos), `EmailTemplateMarkdown` (`EmailTemplateDraft` e a proteção dos
 placeholders na conversão do Markdown feita pelo Backoffice) e `EmailAddressMask` (endereço
 mascarado para a auditoria). Fora da pasta ficam `EmailOutboxService`
-(`IEmailOutboxService.EnqueueAsync`, entrada da fila), `EmailOutboxProcessingService`
+(`IEmailOutboxService.EnqueueAsync`, entrada da fila, com uma sobrecarga que aceita cabeçalhos
+extras do e-mail — nome com letras, números e hífen, valor sem quebra de linha), `EmailOutboxProcessingService`
 (processamento da fila pelo Worker) e `EmailTemplateAdminService` (lista, edição,
 pré-visualização, envio de teste e criação dos padrões dos templates, usado pelo Backoffice).
 `Services/Email/EmailSendLimits` calcula o tempo de espera dos envios pedidos pelo usuário (1 a
@@ -1020,6 +1083,26 @@ pelo hash, consumo atômico e invalidação dos tokens de `user_tokens`) e `Emai
 recuperação de senha usa `UserTokenService` e `PasswordResetService` (pedido do link com resposta e
 tempo iguais e redefinição pelo token). As regras de senha nova (cadastro, troca no perfil e
 redefinição) ficam em `Validators/PasswordRules` (`MustBeStrongPassword`).
+Os avisos de ausência para usuários inativos (especificação 014) usam três peças:
+- `InactivityNoticeSettings` — dias do lembrete (45), do aviso final (60), intervalo mínimo entre
+  os dois (7), prazo para a exclusão após o aviso (15) e limite de e-mails por execução (50), com
+  `GetValidationErrors`.
+- `InactivityNoticePolicy` — regra pura, em um lugar só. `Decide` devolve `Reminder`,
+  `FinalNotice` ou `None` a partir da referência de inatividade, do controle gravado, da preferência
+  e das configurações. `BuildQuery` dá os limites de data que o repositório aplica com as mesmas
+  comparações. Os marcos contam tempo corrido (45 dias = referência até agora − 45 dias). O aviso
+  final exige, se houve lembrete no ciclo, pelo menos o intervalo mínimo desde ele; sem lembrete,
+  vai direto só para quem desativou os lembretes, e quem tem lembretes ativos recebe primeiro o
+  lembrete.
+- `InactivityNoticeService.ProcessAsync(settings, now)` — busca os candidatos até o limite,
+  confirma o tipo pela policy, reserva o envio no controle e só então enfileira o e-mail. No
+  lembrete, emite o token de desativação e envia os cabeçalhos `List-Unsubscribe`. Devolve as
+  contagens (lembretes, avisos finais, pendentes para a próxima execução e falhas).
+
+Não há transação: a reserva vem antes da fila e é desfeita se o enfileiramento falhar, e a reserva
+perdida para outra execução não enfileira nada. Os links usam `{Email:WebBaseUrl}/login` e a página
+de desativação; `{{dataExclusao}}` usa `dd/MM/aaaa` no dia de Brasília. Logs só com o ID do usuário.
+Quem chama o serviço é o `InactivityNoticeWorker`, uma vez por dia.
 O assistente financeiro (especificação 009, em construção e desligado por padrão) fica em
 `Services/Assistant/`: `AssistantOptions` (seção `Assistant` da configuração: limites técnicos
 do loop e tabela de preços por modelo em dólares por milhão de tokens) e
@@ -1108,6 +1191,21 @@ vazio, acima de 5 MB, sem `<OFX>`, com DTD ou entidade, XML malformado, extrato 
 (`EnvironmentValidator` e `EnvironmentRequirements`: verificação das variáveis de ambiente na
 subida das APIs e do Worker, refletida no `/health`).
 
+Em `Repositories/`, o `UserInactivityNoticeRepository` (especificação 014) faz a seleção dos candidatos aos avisos de
+ausência em uma agregação a partir de `users`, sem carregar todos em memória:
+- ficam de fora os excluídos e quem tem assinatura `Premium` em `Trial`, `Active` ou `PastDue`
+  (enums gravados como número);
+- entram presença, controle e preferência de lembretes;
+- a referência é o `lastAccessAt` da presença; sem presença, a referência do ciclo já registrado
+  ou, sem ciclo, a presença mais antiga da base; sem nenhuma, o usuário fica de fora;
+- o tipo devido segue a policy, e um `$facet` devolve os primeiros (avisos finais, depois a
+  referência mais antiga) e o total devido.
+
+As reservas do lembrete e do aviso final são updates condicionais com upsert ("ainda não enviado
+neste ciclo"), que reiniciam o ciclo anterior no mesmo update; a execução que perde a corrida
+esbarra no índice único em `userId` e não reserva. Os métodos de desfazer apagam só a reserva
+feita naquele instante.
+
 ### `MoneyManager.Observability`
 Logging estruturado de processos: `IProcessLogger`/`ProcessLogger`, `LogStep`,
 `ProcessLogDocument`, `IProcessLogStore` e extensões de DI. Usado pelo Worker e
@@ -1122,7 +1220,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | Entidade | Descrição |
 |---|---|
 | `User` | Usuário do sistema (senha com hash BCrypt), com `EmailConfirmedAt` (confirmação do e-mail atual) e `EmailConfirmationDeadline` (cadastro ou troca de e-mail + 7 dias; vazio nos usuários anteriores à confirmação de e-mail) |
-| `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações) e o consentimento do assistente (`AssistantConsentAcceptedAt`, `AssistantConsentVersion`) |
+| `UserSettings` | Preferências (moeda, formato de data, dia de fechamento do mês, orçamento padrão, tema, notificações), o consentimento do assistente (`AssistantConsentAcceptedAt`, `AssistantConsentVersion`) e a desativação dos lembretes de ausência por e-mail (`InactivityRemindersDisabledAt`, vazio = ativos), gravada só por `PUT /api/settings/inactivity-reminders` com atualização de campo no `UserSettingsRepository` (nunca pelo `PUT /api/settings`) — coleção `user_settings` |
 | `Account` | Conta financeira (corrente, poupança, dinheiro, investimento) — cartões de crédito são a entidade `CreditCard` |
 | `Category` | Categoria de receita ou despesa |
 | `Transaction` | Lançamento em conta (receita, despesa, transferência e tipos de investimento) com impacto no saldo (campos opcionais `StatementImportId` e `ImportFingerprint` quando vem de importação de extrato, `Source = "statement_import"`) |
@@ -1142,8 +1240,9 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
 | `UserPresence` | Presença do usuário, um documento por usuário: primeiro e último login, último acesso, contador de logins, dias distintos com acesso (dia de Brasília, com o último dia contado em `LastActiveDay`) e plataforma do último acesso (`UserPlatform`); sem IP, nome, e-mail ou User-Agent — coleção `user_presences`, com índice único em `userId` e índice em `lastAccessAt`. Gravada só por upsert atômico no login e na renovação de sessão; apagada no fluxo LGPD |
-| `EmailOutboxItem` | Item da fila de e-mails: usuário (opcional), destinatário, tipo (`EmailType`), valores dos placeholders (apagados após o envio ou a falha definitiva), situação (`EmailOutboxStatus`), tentativas, próxima tentativa, início do envio, motivo da última falha, criação e envio — coleção `email_outbox`, com TTL de 30 dias em `createdAt`, índice de reserva `status + nextAttemptAt` e índice `userId + type + createdAt`; apagada no fluxo LGPD |
-| `UserToken` | Token de uso único enviado por e-mail: usuário, finalidade (`UserTokenPurpose`), hash SHA-256 do token (o texto claro só existe no link), e-mail para o qual foi emitido, validade, uso, invalidação e criação — coleção `user_tokens`, com índice único em `tokenHash`, índice `userId + purpose` e TTL de 7 dias após `expiresAt`; apagada no fluxo LGPD |
+| `EmailOutboxItem` | Item da fila de e-mails: usuário (opcional), destinatário, tipo (`EmailType`), valores dos placeholders e cabeçalhos extras opcionais (`headers`; ambos apagados após o envio ou a falha definitiva), situação (`EmailOutboxStatus`), tentativas, próxima tentativa, início do envio, motivo da última falha, criação e envio — coleção `email_outbox`, com TTL de 30 dias em `createdAt`, índice de reserva `status + nextAttemptAt` e índice `userId + type + createdAt`; apagada no fluxo LGPD |
+| `UserToken` | Token enviado por e-mail, de uso único (o de desativação dos lembretes de ausência é reutilizável enquanto válido): usuário, finalidade (`UserTokenPurpose`), hash SHA-256 do token (o texto claro só existe no link), e-mail para o qual foi emitido, validade, uso, invalidação e criação — coleção `user_tokens`, com índice único em `tokenHash`, índice `userId + purpose` e TTL de 7 dias após `expiresAt`; apagada no fluxo LGPD |
+| `UserInactivityNotice` | Controle dos avisos de ausência (especificação 014), um documento por usuário: referência de inatividade do ciclo (`CycleAccessAt`), data do lembrete (`ReminderSentAt`), data do aviso final (`FinalNoticeSentAt`) e a partir de quando a conta pode ser excluída (`DeletionEligibleAt`, data do aviso final + prazo, a mesma do e-mail), criação e atualização. Quando a referência atual é posterior a `CycleAccessAt` (a pessoa voltou a acessar), as datas são do ciclo anterior e não valem; o próximo envio as reinicia no mesmo update. Gravado só pelas reservas condicionais do `UserInactivityNoticeRepository` — coleção `user_inactivity_notices`, com índice único em `userId`; apagada no fluxo LGPD |
 | `EmailTemplate` | Template editável de um tipo de e-mail (dados do sistema, sem usuário): o `EmailType` como `_id` (um por tipo), assunto, corpo em Markdown, HTML e texto puro gerados dele (sem o layout fixo), última alteração e operador (`system` no padrão) — coleção `email_templates`, com os padrões criados pela API Backoffice |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
 | `AssistantMessage` | Pergunta ou resposta do assistente: status (`Processing`, `Ok`, `Error`, `Timeout`, `Refused`), chamadas de ferramenta com resultado resumido, tabelas de exibição, cópia dos cartões de confirmação (`ActionProposals`), modelo, versão do prompt, tokens (inclusive de cache), custo em Decimal128, latência, iterações e avaliação 👍/👎 embutida — coleção `assistant_messages`. Um índice único parcial (`userId_processing_unique`) permite só uma pergunta em andamento por usuário |
@@ -1161,8 +1260,8 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
 `AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantRecategorizationItemStatus`,
 `AssistantTransactionSource`, `EmailType` (`EmailConfirmation`, `PasswordReset`,
-`PasswordChanged`, `EmailChangedNotice`), `EmailOutboxStatus` (`Pending`, `Sending`, `Sent`,
-`Failed`), `UserTokenPurpose` (`EmailConfirmation`, `PasswordReset`; gravado como texto).
+`PasswordChanged`, `EmailChangedNotice`, `InactivityReminder`, `InactivityFinalNotice`), `EmailOutboxStatus` (`Pending`, `Sending`, `Sent`,
+`Failed`), `UserTokenPurpose` (`EmailConfirmation`, `PasswordReset`, `InactivityReminderOptOut`; gravado como texto).
 
 ---
 
@@ -1297,7 +1396,7 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `AdminCors__AllowedOrigins__*`).
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
-- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `Email__Provider` (Worker — `Log`, padrão, ou `Resend`), `Email__ResendApiKey` (Worker — só por variável de ambiente; obrigatória com `Resend`, senão o Worker não sobe), `Email__FromAddress`/`Email__FromName` (remetente), `Email__WebBaseUrl` (Worker e API Operacional — URL do Web nos links; a API monta o link de confirmação com ela e não sobe se não for uma URL http(s) absoluta), `EmailConfirmation__EnforceAfterDeadline` (API Operacional — bloqueia quem passou do prazo sem confirmar o e-mail; padrão `false`, só ligar depois de o envio pelo domínio funcionar), `EmailOutbox__*` (Worker, opcionais — intervalo, tentativas, item preso e itens por ciclo), `Efi__*`
+- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `InactivityNoticeSchedule__*` (Worker, opcionais — horário, fuso e regras dos avisos de ausência: `Hour` 10, `ReminderDays` 45, `FinalNoticeDays` 60, `MinDaysBetweenNotices` 7, `DeletionGraceDays` 15 e `MaxEmailsPerRun` 50; fora da faixa o Worker não sobe), `Email__Provider` (Worker — `Log`, padrão, ou `Resend`), `Email__ResendApiKey` (Worker — só por variável de ambiente; obrigatória com `Resend`, senão o Worker não sobe), `Email__FromAddress`/`Email__FromName` (remetente), `Email__WebBaseUrl` (Worker e API Operacional — URL do Web nos links; a API monta o link de confirmação com ela e não sobe se não for uma URL http(s) absoluta), `Email__ApiBaseUrl` (Worker — URL pública da API Operacional, usada no cabeçalho `List-Unsubscribe` dos lembretes de ausência; padrão `http://localhost:5000` e `https://api.moneymanager.com.br` em `appsettings.Production.json`; o Worker não sobe se não for uma URL http(s) absoluta), `EmailConfirmation__EnforceAfterDeadline` (API Operacional — bloqueia quem passou do prazo sem confirmar o e-mail; padrão `false`, só ligar depois de o envio pelo domínio funcionar), `EmailOutbox__*` (Worker, opcionais — intervalo, tentativas, item preso e itens por ciclo), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
   tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
   `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa

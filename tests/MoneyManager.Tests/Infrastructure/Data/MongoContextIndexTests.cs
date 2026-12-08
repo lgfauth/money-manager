@@ -93,6 +93,21 @@ public class MongoContextIndexTests
         Assert.NotEqual(true, index.Options.Unique);
     }
 
+    [Fact]
+    public void BuildUserInactivityNoticeUserIdIndex_ShouldBeUniqueByUserId()
+    {
+        // Act
+        var index = MongoContext.BuildUserInactivityNoticeUserIdIndex();
+        var keys = index.Keys.Render(new RenderArgs<MoneyManager.Domain.Entities.UserInactivityNotice>(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.UserInactivityNotice>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry));
+
+        // Assert — um controle por usuário; a reserva perdida esbarra neste índice
+        Assert.True(index.Options.Unique);
+        Assert.Equal(MongoContext.UserInactivityNoticeUserIdIndexName, index.Options.Name);
+        Assert.Equal(new BsonDocument("userId", 1), keys);
+    }
+
     private static RenderArgs<MoneyManager.Domain.Entities.UserPresence> PresenceRenderArgs() =>
         new(
             MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.UserPresence>(),

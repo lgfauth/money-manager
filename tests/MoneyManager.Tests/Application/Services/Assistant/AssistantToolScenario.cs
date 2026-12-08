@@ -32,7 +32,7 @@ internal sealed class AssistantToolScenario
     {
         var unitOfWork = Substitute.For<IUnitOfWork>();
 
-        var settings = Substitute.For<IRepository<UserSettings>>();
+        var settings = Substitute.For<IUserSettingsRepository>();
         settings.GetByUserIdAsync(Arg.Any<string>()).Returns(call => Settings.Where(s => s.UserId == call.Arg<string>()).ToList());
         unitOfWork.UserSettings.Returns(settings);
 

@@ -106,7 +106,12 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
     /// <summary>
     /// Estágios comuns da listagem de uso, a partir de <c>users</c>: usuários não excluídos (e a
     /// busca, se houver), só os campos exibidos (nunca senha, tokens ou chaves), a presença pelo
-    /// texto do <c>_id</c> e o indicador <c>withoutPresence</c>.
+    /// texto do <c>_id</c> e o indicador <c>withoutPresence</c>. Também traz os avisos de ausência
+    /// (especificação 014): <c>reminderSentAt</c>, <c>finalNoticeSentAt</c> e
+    /// <c>deletionEligibleAt</c> só quando são do ciclo atual (a referência atual, o último acesso
+    /// ou, sem presença, a do próprio ciclo, não é posterior a <c>cycleAccessAt</c>, como em
+    /// <see cref="UserInactivityNotice.IsSameCycle"/>), e <c>inactivityRemindersDisabledAt</c> das
+    /// configurações.
     /// </summary>
     public static List<BsonDocument> BuildUserActivityBaseStages(string? search)
     {
@@ -141,14 +146,67 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
                 { "foreignField", "userId" },
                 { "as", "presences" },
             }),
+            LookupByUserId(UserInactivityNoticeRepository.CollectionName, "notices",
+                new BsonDocument
+                {
+                    { "_id", 0 },
+                    { "cycleAccessAt", 1 },
+                    { "reminderSentAt", 1 },
+                    { "finalNoticeSentAt", 1 },
+                    { "deletionEligibleAt", 1 },
+                }),
+            LookupByUserId(UserSettingsRepository.CollectionName, "settings",
+                new BsonDocument
+                {
+                    { "_id", 0 },
+                    { "inactivityRemindersDisabledAt", 1 },
+                }),
             new BsonDocument("$set", new BsonDocument
             {
                 { "presence", new BsonDocument("$arrayElemAt", new BsonArray { "$presences", 0 }) },
                 { "withoutPresence", new BsonDocument("$eq", new BsonArray { new BsonDocument("$size", "$presences"), 0 }) },
+                { "notice", new BsonDocument("$arrayElemAt", new BsonArray { "$notices", 0 }) },
+                { "inactivityRemindersDisabledAt", new BsonDocument("$arrayElemAt", new BsonArray { "$settings.inactivityRemindersDisabledAt", 0 }) },
             }),
-            new BsonDocument("$unset", new BsonArray { "presences", "userIdText" }),
+            new BsonDocument("$set", new BsonDocument("noticeInCurrentCycle", new BsonDocument("$and", new BsonArray
+            {
+                new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", "$notice.cycleAccessAt"), "date" }),
+                new BsonDocument("$lte", new BsonArray
+                {
+                    new BsonDocument("$ifNull", new BsonArray { "$presence.lastAccessAt", "$notice.cycleAccessAt" }),
+                    "$notice.cycleAccessAt",
+                }),
+            }))),
+            new BsonDocument("$set", new BsonDocument
+            {
+                { "reminderSentAt", CurrentCycleField("reminderSentAt") },
+                { "finalNoticeSentAt", CurrentCycleField("finalNoticeSentAt") },
+                { "deletionEligibleAt", CurrentCycleField("deletionEligibleAt") },
+            }),
+            new BsonDocument("$unset", new BsonArray { "presences", "userIdText", "notices", "settings", "notice", "noticeInCurrentCycle" }),
         ];
     }
+
+    // Um documento da coleção do usuário (pelo texto do _id), só com os campos projetados
+    private static BsonDocument LookupByUserId(string collection, string asField, BsonDocument projection)
+        => new("$lookup", new BsonDocument
+        {
+            { "from", collection },
+            { "let", new BsonDocument("userId", "$userIdText") },
+            {
+                "pipeline", new BsonArray
+                {
+                    new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$eq", new BsonArray { "$userId", "$$userId" }))),
+                    new BsonDocument("$limit", 1),
+                    new BsonDocument("$project", projection),
+                }
+            },
+            { "as", asField },
+        });
+
+    // Campo do controle de avisos só quando ele é do ciclo atual; senão o campo não existe
+    private static BsonDocument CurrentCycleField(string field)
+        => new("$cond", new BsonArray { "$noticeInCurrentCycle", $"$notice.{field}", "$$REMOVE" });
 
     /// <summary>
     /// Estágio <c>$facet</c> com a página (faixa, ordenação, salto e limite), o total da faixa e o
@@ -167,13 +225,20 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
             total.Add(new BsonDocument("$match", rangeMatch));
         }
 
-        items.Add(new BsonDocument("$sort", new BsonDocument
-        {
-            { "withoutPresence", 1 },
-            { "presence.lastAccessAt", 1 },
-            { "createdAt", 1 },
-            { "_id", 1 },
-        }));
+        // Aviso final enviado: quem pode ser excluído primeiro vem antes
+        items.Add(new BsonDocument("$sort", filter.OnlyFinalNoticeSent
+            ? new BsonDocument
+            {
+                { "deletionEligibleAt", 1 },
+                { "_id", 1 },
+            }
+            : new BsonDocument
+            {
+                { "withoutPresence", 1 },
+                { "presence.lastAccessAt", 1 },
+                { "createdAt", 1 },
+                { "_id", 1 },
+            }));
         items.Add(new BsonDocument("$skip", skip));
         items.Add(new BsonDocument("$limit", limit));
         total.Add(new BsonDocument("$count", "count"));
@@ -204,13 +269,19 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
     /// <summary>
     /// Filtro da faixa sobre os documentos já com <c>presence</c> e <c>withoutPresence</c>. Os
     /// limites de data só casam com quem tem presença, porque campo ausente não satisfaz
-    /// <c>$gte</c> nem <c>$lt</c> na linguagem de consulta.
+    /// <c>$gte</c> nem <c>$lt</c> na linguagem de consulta. "Aviso final enviado" usa
+    /// <c>finalNoticeSentAt</c>, que só existe quando o aviso é do ciclo atual.
     /// </summary>
     public static BsonDocument BuildUserActivityRangeMatch(UserActivityAdminFilter filter)
     {
         if (filter.OnlyWithoutPresence)
         {
             return new BsonDocument("withoutPresence", true);
+        }
+
+        if (filter.OnlyFinalNoticeSent)
+        {
+            return new BsonDocument("finalNoticeSentAt", new BsonDocument("$type", "date"));
         }
 
         var lastAccess = new BsonDocument();
@@ -241,6 +312,10 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
                 Presence = document.TryGetValue("presence", out var presence) && presence.IsBsonDocument
                     ? BsonSerializer.Deserialize<UserPresence>(presence.AsBsonDocument)
                     : null,
+                ReminderSentAt = DateOrNull(document, "reminderSentAt"),
+                FinalNoticeSentAt = DateOrNull(document, "finalNoticeSentAt"),
+                DeletionEligibleAt = DateOrNull(document, "deletionEligibleAt"),
+                InactivityRemindersDisabledAt = DateOrNull(document, "inactivityRemindersDisabledAt"),
             };
         }).ToList();
 
@@ -267,6 +342,9 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
 
     private static string? StringOrNull(BsonDocument document, string field)
         => document.TryGetValue(field, out var value) && value.IsString ? value.AsString : null;
+
+    private static DateTime? DateOrNull(BsonDocument document, string field)
+        => document.TryGetValue(field, out var value) && value.IsValidDateTime ? value.ToUniversalTime() : null;
 
     private static BsonDocument CountWhen(params BsonValue[] conditions)
         => new("$sum", new BsonDocument("$cond", new BsonArray

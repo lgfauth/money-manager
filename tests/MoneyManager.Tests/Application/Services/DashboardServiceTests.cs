@@ -25,7 +25,7 @@ public class DashboardServiceTests
         _unitOfWorkMock = Substitute.For<IUnitOfWork>();
         _dashboardService = new DashboardService(_unitOfWorkMock);
 
-        var settingsRepository = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepository = Substitute.For<IUserSettingsRepository>();
         settingsRepository.GetByUserIdAsync(UserId).Returns(new List<UserSettings>());
         _unitOfWorkMock.UserSettings.Returns(settingsRepository);
 

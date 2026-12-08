@@ -37,6 +37,12 @@ public sealed class UserActivityAdminFilter
     /// <summary>Só usuários sem documento de presença.</summary>
     public bool OnlyWithoutPresence { get; init; }
 
+    /// <summary>
+    /// Só usuários com o aviso final de ausência do ciclo atual enviado, pela data a partir da qual
+    /// a conta pode ser excluída (especificação 014).
+    /// </summary>
+    public bool OnlyFinalNoticeSent { get; init; }
+
     /// <summary>Último acesso a partir deste instante (inclusivo); exige presença.</summary>
     public DateTime? LastAccessFromUtc { get; init; }
 
@@ -72,6 +78,18 @@ public sealed class UserActivityAdminRecord
     public string Email { get; init; } = string.Empty;
     public DateTime UserCreatedAt { get; init; }
     public UserPresence? Presence { get; init; }
+
+    /// <summary>Lembrete de ausência do ciclo atual; vazio se não houve ou se é de um ciclo anterior.</summary>
+    public DateTime? ReminderSentAt { get; init; }
+
+    /// <summary>Aviso final de ausência do ciclo atual; vazio se não houve ou se é de um ciclo anterior.</summary>
+    public DateTime? FinalNoticeSentAt { get; init; }
+
+    /// <summary>A partir de quando a conta pode ser excluída, gravado com o aviso final do ciclo atual.</summary>
+    public DateTime? DeletionEligibleAt { get; init; }
+
+    /// <summary>Desde quando os lembretes de ausência estão desativados; vazio se estão ativos.</summary>
+    public DateTime? InactivityRemindersDisabledAt { get; init; }
 }
 
 /// <summary>Contagens do resumo da página de uso.</summary>

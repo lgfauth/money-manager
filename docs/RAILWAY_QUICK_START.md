@@ -276,6 +276,19 @@ AssistantRetentionSchedule__RetentionMonths=12  # conversas sem mensagem há mai
 AssistantRetentionSchedule__Hour=4              # horário diário da execução (fuso de TimeZoneId)
 ```
 
+**Avisos de ausência para usuários inativos (`InactivityNoticeWorker`) — opções opcionais** (padrões
+em `appsettings.json`; fora da faixa o Worker não sobe). Os e-mails saem pela fila `email_outbox`,
+então dependem da configuração de envio abaixo, inclusive `Email__ApiBaseUrl`:
+
+```bash
+InactivityNoticeSchedule__Hour=10                 # horário diário da execução (fuso de TimeZoneId, padrão Brasília)
+InactivityNoticeSchedule__ReminderDays=45         # dias sem acesso para o lembrete
+InactivityNoticeSchedule__FinalNoticeDays=60      # dias sem acesso para o aviso final (maior que ReminderDays)
+InactivityNoticeSchedule__MinDaysBetweenNotices=7 # dias mínimos entre o lembrete e o aviso final
+InactivityNoticeSchedule__DeletionGraceDays=15    # dias depois do aviso final até a conta poder ser excluída
+InactivityNoticeSchedule__MaxEmailsPerRun=50      # e-mails por execução (1 a 1000); o resto fica para o dia seguinte
+```
+
 **Envio de e-mail (`EmailOutboxWorker`)** — só o Worker envia; a API grava na fila `email_outbox`
 (a API Operacional só precisa de `Email__WebBaseUrl`, para montar os links):
 
@@ -284,6 +297,7 @@ Email__Provider=Log                  # Log (padrão: nada é enviado, só regist
 Email__ResendApiKey=<chave do Resend> # só por variável de ambiente; obrigatória com Resend (sem ela o Worker não sobe)
 Email__FromAddress=nao-responder@moneymanager.com.br  # padrão; precisa ser do domínio verificado no Resend
 Email__FromName=MoneyManager         # padrão
+Email__ApiBaseUrl=https://api.moneymanager.com.br  # padrão em appsettings.Production.json; URL pública da API Operacional, sem barra no fim, usada no cancelamento em um clique (List-Unsubscribe) dos lembretes de ausência
 EmailOutbox__PollIntervalSeconds=15  # opcionais, padrões em appsettings.json: intervalo de verificação da fila
 EmailOutbox__MaxAttempts=5           # tentativas em erro temporário do provedor (esperas de 1, 5, 15 e 60 min)
 EmailOutbox__StuckAfterMinutes=10    # item em envio além disso volta para a fila

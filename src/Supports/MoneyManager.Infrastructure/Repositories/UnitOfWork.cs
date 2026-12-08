@@ -14,7 +14,7 @@ public class UnitOfWork : IUnitOfWork
     private ITransactionRepository? _transactionRepository;
     private IRepository<Budget>? _budgetRepository;
     private IRepository<RecurringTransaction>? _recurringTransactionRepository;
-    private IRepository<UserSettings>? _userSettingsRepository;
+    private IUserSettingsRepository? _userSettingsRepository;
     private IRepository<UserReport>? _userReportRepository;
     private ICreditCardRepository? _creditCardRepository;
     private ICreditCardInvoiceRepository? _creditCardInvoiceRepository;
@@ -37,6 +37,7 @@ public class UnitOfWork : IUnitOfWork
     private IEmailOutboxRepository? _emailOutboxRepository;
     private IEmailTemplateRepository? _emailTemplateRepository;
     private IUserTokenRepository? _userTokenRepository;
+    private IUserInactivityNoticeRepository? _userInactivityNoticeRepository;
 
     public UnitOfWork(MongoContext context)
     {
@@ -49,7 +50,7 @@ public class UnitOfWork : IUnitOfWork
     public ITransactionRepository Transactions => _transactionRepository ??= new TransactionRepository(_context);
     public IRepository<Budget> Budgets => _budgetRepository ??= new Repository<Budget>(_context, "budgets");
     public IRepository<RecurringTransaction> RecurringTransactions => _recurringTransactionRepository ??= new Repository<RecurringTransaction>(_context, "recurring_transactions");
-    public IRepository<UserSettings> UserSettings => _userSettingsRepository ??= new Repository<UserSettings>(_context, "user_settings");
+    public IUserSettingsRepository UserSettings => _userSettingsRepository ??= new UserSettingsRepository(_context);
     public IRepository<UserReport> UserReports => _userReportRepository ??= new Repository<UserReport>(_context, "user_reports");
     public ICreditCardRepository CreditCards => _creditCardRepository ??= new CreditCardRepository(_context);
     public ICreditCardInvoiceRepository CreditCardInvoices => _creditCardInvoiceRepository ??= new CreditCardInvoiceRepository(_context);
@@ -72,6 +73,7 @@ public class UnitOfWork : IUnitOfWork
     public IEmailOutboxRepository EmailOutbox => _emailOutboxRepository ??= new EmailOutboxRepository(_context);
     public IEmailTemplateRepository EmailTemplates => _emailTemplateRepository ??= new EmailTemplateRepository(_context);
     public IUserTokenRepository UserTokens => _userTokenRepository ??= new UserTokenRepository(_context);
+    public IUserInactivityNoticeRepository UserInactivityNotices => _userInactivityNoticeRepository ??= new UserInactivityNoticeRepository(_context);
 
     public async Task<int> SaveChangesAsync()
     {

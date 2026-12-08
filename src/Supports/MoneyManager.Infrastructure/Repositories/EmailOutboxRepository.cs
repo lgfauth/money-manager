@@ -96,12 +96,13 @@ public class EmailOutboxRepository : Repository<EmailOutboxItem>, IEmailOutboxRe
     public static FilterDefinition<EmailOutboxItem> BuildStuckFilter(DateTime startedBeforeUtc)
         => F.Eq(i => i.Status, EmailOutboxStatus.Sending) & F.Lt(i => i.SendingStartedAt, startedBeforeUtc);
 
-    /// <summary>Enviado: registra a data, limpa o erro e apaga os valores dos placeholders (link com token).</summary>
+    /// <summary>Enviado: registra a data, limpa o erro e apaga os placeholders e os cabeçalhos (link com token).</summary>
     public static UpdateDefinition<EmailOutboxItem> BuildSentUpdate(DateTime sentAtUtc)
         => U.Set(i => i.Status, EmailOutboxStatus.Sent)
             .Set(i => i.SentAt, sentAtUtc)
             .Set(i => i.UpdatedAt, sentAtUtc)
             .Unset(i => i.Placeholders)
+            .Unset(i => i.Headers)
             .Unset(i => i.SendingStartedAt)
             .Unset(i => i.FailureReason);
 
@@ -113,12 +114,13 @@ public class EmailOutboxRepository : Repository<EmailOutboxItem>, IEmailOutboxRe
             .Set(i => i.UpdatedAt, nowUtc)
             .Unset(i => i.SendingStartedAt);
 
-    /// <summary>Falha definitiva: guarda o motivo e apaga os valores dos placeholders.</summary>
+    /// <summary>Falha definitiva: guarda o motivo e apaga os placeholders e os cabeçalhos.</summary>
     public static UpdateDefinition<EmailOutboxItem> BuildFailedUpdate(string reason, DateTime nowUtc)
         => U.Set(i => i.Status, EmailOutboxStatus.Failed)
             .Set(i => i.FailureReason, reason)
             .Set(i => i.UpdatedAt, nowUtc)
             .Unset(i => i.Placeholders)
+            .Unset(i => i.Headers)
             .Unset(i => i.SendingStartedAt);
 
     /// <summary>Devolução sem envio: volta a Pending já vencido e desconta a tentativa da reserva.</summary>

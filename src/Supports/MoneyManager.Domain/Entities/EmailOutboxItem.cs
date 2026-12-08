@@ -7,7 +7,7 @@ namespace MoneyManager.Domain.Entities;
 /// <summary>
 /// Item da fila de e-mails (<c>email_outbox</c>). A API só grava o item; o Worker reserva, monta o
 /// e-mail com o template atual e envia. Depois do envio (ou da falha definitiva) os valores dos
-/// placeholders, que podem conter link com token, são apagados. O MongoDB remove o item 30 dias
+/// placeholders e os cabeçalhos extras, que podem conter link com token, são apagados. O MongoDB remove o item 30 dias
 /// após a criação (índice TTL em <c>createdAt</c>).
 /// </summary>
 [BsonIgnoreExtraElements]
@@ -34,6 +34,14 @@ public class EmailOutboxItem
     [BsonElement("placeholders")]
     [BsonIgnoreIfNull]
     public Dictionary<string, string>? Placeholders { get; set; } = [];
+
+    /// <summary>
+    /// Cabeçalhos extras do e-mail (ex.: <c>List-Unsubscribe</c> do lembrete de ausência). Podem
+    /// conter link com token: são apagados junto com os placeholders depois do envio.
+    /// </summary>
+    [BsonElement("headers")]
+    [BsonIgnoreIfNull]
+    public Dictionary<string, string>? Headers { get; set; }
 
     [BsonElement("status")]
     [BsonRepresentation(BsonType.String)]

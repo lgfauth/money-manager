@@ -7,13 +7,13 @@ public class UserActivityListRequestValidator : AbstractValidator<UserActivityLi
 {
     public const int MaxPageSize = 100;
     public const int MaxSearchLength = 100;
-    public static readonly string[] Ranges = ["all", "last30", "30to45", "45to60", "over60", "noRecord"];
+    public static readonly string[] Ranges = ["all", "last30", "30to45", "45to60", "over60", "noRecord", "finalNoticeSent"];
 
     public UserActivityListRequestValidator()
     {
         RuleFor(x => x.Range)
             .Must(value => value is null || Ranges.Contains(value))
-            .WithMessage("Faixa inválida: use all, last30, 30to45, 45to60, over60 ou noRecord.");
+            .WithMessage("Faixa inválida: use all, last30, 30to45, 45to60, over60, noRecord ou finalNoticeSent.");
 
         RuleFor(x => x.Search)
             .MaximumLength(MaxSearchLength)

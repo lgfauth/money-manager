@@ -126,6 +126,7 @@ public class UserPresenceRepositoryTests
         var stages = UserPresenceRepository.BuildUserActivityBaseStages(null);
 
         // Assert — excluídos fora; sem senha, tokens ou chave bancária na projeção
+        Assert.Equal(9, stages.Count);
         Assert.Equal(BsonDocument.Parse("{ $match: { isDeleted: { $ne: true } } }"), stages[0]);
         var projection = stages[1]["$project"].AsBsonDocument;
         Assert.Equal(new[] { "name", "fullName", "email", "createdAt", "userIdText" }, projection.Names);
@@ -136,9 +137,72 @@ public class UserPresenceRepositoryTests
             BsonDocument.Parse("{ $lookup: { from: 'user_presences', localField: 'userIdText', foreignField: 'userId', as: 'presences' } }"),
             stages[2]);
         Assert.Equal(
-            BsonDocument.Parse("{ $set: { presence: { $arrayElemAt: ['$presences', 0] }, withoutPresence: { $eq: [{ $size: '$presences' }, 0] } } }"),
+            BsonDocument.Parse("{ $arrayElemAt: ['$presences', 0] }"),
+            stages[5]["$set"]["presence"]);
+        Assert.Equal(
+            BsonDocument.Parse("{ $eq: [{ $size: '$presences' }, 0] }"),
+            stages[5]["$set"]["withoutPresence"]);
+        Assert.Equal(
+            BsonDocument.Parse("{ $unset: ['presences', 'userIdText', 'notices', 'settings', 'notice', 'noticeInCurrentCycle'] }"),
+            stages[8]);
+    }
+
+    [Fact]
+    public void BuildUserActivityBaseStages_ShouldJoinOnlyTheNeededNoticeAndSettingsFields()
+    {
+        // Act
+        var stages = UserPresenceRepository.BuildUserActivityBaseStages(null);
+
+        // Assert — controle de avisos: um documento, só as datas
+        Assert.Equal(
+            BsonDocument.Parse(@"{ $lookup: {
+                from: 'user_inactivity_notices', let: { userId: '$userIdText' },
+                pipeline: [
+                    { $match: { $expr: { $eq: ['$userId', '$$userId'] } } },
+                    { $limit: 1 },
+                    { $project: { _id: 0, cycleAccessAt: 1, reminderSentAt: 1, finalNoticeSentAt: 1, deletionEligibleAt: 1 } } ],
+                as: 'notices' } }"),
             stages[3]);
-        Assert.Equal(BsonDocument.Parse("{ $unset: ['presences', 'userIdText'] }"), stages[4]);
+
+        // Configurações: só a preferência de lembretes
+        Assert.Equal(
+            BsonDocument.Parse(@"{ $lookup: {
+                from: 'user_settings', let: { userId: '$userIdText' },
+                pipeline: [
+                    { $match: { $expr: { $eq: ['$userId', '$$userId'] } } },
+                    { $limit: 1 },
+                    { $project: { _id: 0, inactivityRemindersDisabledAt: 1 } } ],
+                as: 'settings' } }"),
+            stages[4]);
+        Assert.Equal(BsonDocument.Parse("{ $arrayElemAt: ['$notices', 0] }"), stages[5]["$set"]["notice"]);
+        Assert.Equal(
+            BsonDocument.Parse("{ $arrayElemAt: ['$settings.inactivityRemindersDisabledAt', 0] }"),
+            stages[5]["$set"]["inactivityRemindersDisabledAt"]);
+    }
+
+    [Fact]
+    public void BuildUserActivityBaseStages_ShouldKeepNoticeDatesOnlyForTheCurrentCycle()
+    {
+        // Act
+        var stages = UserPresenceRepository.BuildUserActivityBaseStages(null);
+
+        // Assert — ciclo atual: referência (último acesso ou, sem presença, a do próprio ciclo) não
+        // posterior a cycleAccessAt, como UserInactivityNotice.IsSameCycle
+        Assert.Equal(
+            BsonDocument.Parse(@"{ $set: { noticeInCurrentCycle: { $and: [
+                { $eq: [{ $type: '$notice.cycleAccessAt' }, 'date'] },
+                { $lte: [{ $ifNull: ['$presence.lastAccessAt', '$notice.cycleAccessAt'] }, '$notice.cycleAccessAt'] } ] } } }"),
+            stages[6]);
+
+        // Fora do ciclo atual, os campos não existem (nem como nulo)
+        var fields = stages[7]["$set"].AsBsonDocument;
+        Assert.Equal(new[] { "reminderSentAt", "finalNoticeSentAt", "deletionEligibleAt" }, fields.Names);
+        foreach (var name in fields.Names)
+        {
+            Assert.Equal(
+                new BsonDocument("$cond", new BsonArray { "$noticeInCurrentCycle", $"$notice.{name}", "$$REMOVE" }),
+                fields[name]);
+        }
     }
 
     [Fact]
@@ -179,6 +243,39 @@ public class UserPresenceRepositoryTests
             range);
         Assert.Equal(new BsonDocument("withoutPresence", true), noRecord);
         Assert.Equal(new BsonDocument(), all);
+    }
+
+    [Fact]
+    public void BuildUserActivityRangeMatch_FinalNoticeSent_ShouldRequireTheCurrentCycleFinalNotice()
+    {
+        // Act
+        var match = UserPresenceRepository.BuildUserActivityRangeMatch(new UserActivityAdminFilter { OnlyFinalNoticeSent = true, Search = "ana" });
+
+        // Assert — finalNoticeSentAt só existe quando o aviso é do ciclo atual
+        Assert.Equal(BsonDocument.Parse("{ finalNoticeSentAt: { $type: 'date' } }"), match);
+    }
+
+    [Fact]
+    public void BuildUserActivityFacetStage_FinalNoticeSent_ShouldSortByDeletionDateAndKeepSummaryWithoutRange()
+    {
+        // Arrange
+        var filter = new UserActivityAdminFilter { OnlyFinalNoticeSent = true };
+        var limits = new UserActivitySummaryLimits { Over60DaysBeforeUtc = Now.AddDays(-60) };
+
+        // Act
+        var facet = UserPresenceRepository.BuildUserActivityFacetStage(filter, limits, skip: 20, limit: 20)["$facet"].AsBsonDocument;
+        var allFacet = UserPresenceRepository.BuildUserActivityFacetStage(new UserActivityAdminFilter(), limits, skip: 20, limit: 20)["$facet"].AsBsonDocument;
+
+        // Assert — quem pode ser excluído primeiro vem antes; total da mesma faixa
+        var items = facet["items"].AsBsonArray;
+        Assert.Equal(BsonDocument.Parse("{ $match: { finalNoticeSentAt: { $type: 'date' } } }"), items[0]);
+        Assert.Equal(BsonDocument.Parse("{ $sort: { deletionEligibleAt: 1, _id: 1 } }"), items[1]);
+        Assert.Equal(new BsonDocument("$skip", 20), items[2]);
+        Assert.Equal(new BsonDocument("$limit", 20), items[3]);
+        Assert.Equal(items[0], facet["total"].AsBsonArray[0]);
+
+        // Resumo igual ao das outras faixas
+        Assert.Equal(allFacet["summary"], facet["summary"]);
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public class UserActivityListRequestValidatorTests
     [InlineData("45to60")]
     [InlineData("over60")]
     [InlineData("noRecord")]
+    [InlineData("finalNoticeSent")]
     public void Validate_WithKnownRangeAndDefaults_ShouldBeValid(string? range)
     {
         // Act
@@ -28,6 +29,7 @@ public class UserActivityListRequestValidatorTests
     [Theory]
     [InlineData("over45")]
     [InlineData("ALL")]
+    [InlineData("finalnoticesent")]
     [InlineData("")]
     public void Validate_WithUnknownRange_ShouldBeInvalid(string range)
     {

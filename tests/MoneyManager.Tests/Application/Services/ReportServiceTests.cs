@@ -251,7 +251,7 @@ public class ReportServiceTests
 
     private void SetupOverview(OverviewScenario scenario)
     {
-        var settingsRepository = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepository = Substitute.For<IUserSettingsRepository>();
         settingsRepository.GetByUserIdAsync(OverviewUserId).Returns(new List<UserSettings>());
         _unitOfWorkMock.UserSettings.Returns(settingsRepository);
 

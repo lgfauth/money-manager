@@ -30,7 +30,8 @@ public class EmailTemplateCatalogTests
         var definition = EmailTemplateCatalog.Get(type);
 
         // Assert
-        foreach (var required in definition.RequiredPlaceholders)
+        // Assert — FindPlaceholders devolve em minúsculas; os nomes não diferenciam maiúsculas
+        foreach (var required in definition.RequiredPlaceholders.Select(r => r.ToLowerInvariant()))
         {
             Assert.Contains(required, EmailRenderer.FindPlaceholders(definition.DefaultHtml));
             Assert.Contains(required, EmailRenderer.FindPlaceholders(definition.DefaultText));
@@ -48,7 +49,7 @@ public class EmailTemplateCatalogTests
             definition.DefaultSubject + definition.DefaultMarkdown + definition.DefaultHtml + definition.DefaultText);
 
         // Assert
-        Assert.All(used, name => Assert.Contains(name, definition.AllowedPlaceholders));
+        Assert.All(used, name => Assert.Contains(name, definition.AllowedPlaceholders, StringComparer.OrdinalIgnoreCase));
         Assert.All(definition.RequiredPlaceholders, name => Assert.Contains(name, definition.AllowedPlaceholders));
         Assert.All(definition.AllowedPlaceholders, name => Assert.Contains(name, EmailTemplateCatalog.KnownPlaceholders));
     }
@@ -74,6 +75,52 @@ public class EmailTemplateCatalogTests
     }
 
     [Fact]
+    public void InactivityReminder_ShouldRequireTheUnsubscribeLink()
+    {
+        // Arrange
+        var definition = EmailTemplateCatalog.Get(EmailType.InactivityReminder);
+
+        // Assert
+        Assert.Equal([EmailTemplateCatalog.UnsubscribeLink], definition.RequiredPlaceholders);
+        Assert.Equal(
+            [EmailTemplateCatalog.Name, EmailTemplateCatalog.Link, EmailTemplateCatalog.DaysWithoutAccess, EmailTemplateCatalog.UnsubscribeLink],
+            definition.AllowedPlaceholders);
+    }
+
+    [Fact]
+    public void InactivityFinalNotice_ShouldRequireTheDeletionDateAndNotAllowTheUnsubscribeLink()
+    {
+        // Arrange — o aviso final é enviado sempre e não tem opção de desativação
+        var definition = EmailTemplateCatalog.Get(EmailType.InactivityFinalNotice);
+
+        // Assert
+        Assert.Equal([EmailTemplateCatalog.DeletionDate], definition.RequiredPlaceholders);
+        Assert.Equal(
+            [EmailTemplateCatalog.Name, EmailTemplateCatalog.Link, EmailTemplateCatalog.DaysWithoutAccess, EmailTemplateCatalog.DeletionDate],
+            definition.AllowedPlaceholders);
+    }
+
+    [Theory]
+    [InlineData(EmailType.InactivityReminder, "Faz 45 dias", "email-preferences/opt-out?token=exemplo")]
+    [InlineData(EmailType.InactivityFinalNotice, "Faz 60 dias", "A partir de 22/02/2027")]
+    public void InactivityDefaults_WithSampleValues_ShouldRenderEveryPlaceholder(EmailType type, string days, string expected)
+    {
+        // Arrange — mesma montagem da pré-visualização do Backoffice
+        var definition = EmailTemplateCatalog.Get(type);
+
+        // Act
+        var email = EmailRenderer.Render(definition.DefaultContent, definition.SampleValues);
+
+        // Assert
+        Assert.Contains(days, email.Html);
+        Assert.Contains(days, email.Text);
+        Assert.Contains(expected, email.Html);
+        Assert.Contains(expected, email.Text);
+        Assert.Contains("https://moneymanager.com.br/login", email.Text);
+        Assert.DoesNotContain("{{", email.Html + email.Text);
+    }
+
+    [Fact]
     public void EmailChangedNotice_ShouldNotAllowTheLink()
     {
         // Assert — o aviso vai ao endereço antigo e não leva link com token
@@ -92,6 +139,8 @@ public class EmailTemplateCatalogTests
     [InlineData("passwordreset", EmailType.PasswordReset)]
     [InlineData(" PasswordChanged ", EmailType.PasswordChanged)]
     [InlineData("EMAILCHANGEDNOTICE", EmailType.EmailChangedNotice)]
+    [InlineData("InactivityReminder", EmailType.InactivityReminder)]
+    [InlineData("inactivityfinalnotice", EmailType.InactivityFinalNotice)]
     public void TryParseType_WithTypeName_ShouldReturnTheType(string value, EmailType expected)
     {
         // Act

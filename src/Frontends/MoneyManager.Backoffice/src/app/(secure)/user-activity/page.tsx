@@ -20,6 +20,7 @@ const RANGE_OPTIONS: { value: UserActivityRange; label: string }[] = [
   { value: "45to60", label: "45 a 60 dias sem acesso" },
   { value: "over60", label: "Mais de 60 dias sem acesso" },
   { value: "noRecord", label: "Sem registro" },
+  { value: "finalNoticeSent", label: "Aviso final enviado" },
 ];
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -40,6 +41,10 @@ const INITIAL_FILTERS: UserActivityFilters = { range: "all" };
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleDateString("pt-BR", { timeZone: TIME_ZONE });
+}
+
+function formatOptionalDate(value: string | null): string {
+  return value ? formatDate(value) : "—";
 }
 
 function formatDateTime(value: string | null): string {
@@ -141,6 +146,15 @@ function UserActivityRow({
           <span className="status-pill no-record">{noRecordLabel(noRecordSince)}</span>
         </td>
       )}
+      {/* Avisos de ausência valem também para quem não tem presença (referência do ciclo) */}
+      <td>
+        {formatDateTime(item.reminderSentAt)}
+        {item.inactivityRemindersDisabledAt && (
+          <div className="muted">Desativados em {formatDate(item.inactivityRemindersDisabledAt)}</div>
+        )}
+      </td>
+      <td>{formatDateTime(item.finalNoticeSentAt)}</td>
+      <td>{formatOptionalDate(item.deletionEligibleAt)}</td>
     </tr>
   );
 }
@@ -206,8 +220,9 @@ export default function UserActivityPage() {
           <h2>Uso dos usuários</h2>
           <p className="muted">
             Logins, dias ativos e último acesso de cada usuário, com quem está há mais tempo sem acesso primeiro.
-            Usuários sem registro de presença aparecem no fim da lista. O resumo considera a busca, mas não a faixa.
-            Datas no horário de Brasília.
+            Usuários sem registro de presença aparecem no fim da lista. A faixa &quot;Aviso final enviado&quot; ordena pela
+            data a partir da qual a conta pode ser excluída. Os avisos de ausência são os do período sem acesso atual.
+            O resumo considera a busca, mas não a faixa. Datas no horário de Brasília.
           </p>
         </div>
 
@@ -281,6 +296,9 @@ export default function UserActivityPage() {
                     <th>Último acesso</th>
                     <th>Sem acesso há</th>
                     <th>Plataforma</th>
+                    <th>Lembrete</th>
+                    <th>Aviso final</th>
+                    <th>Exclusão a partir de</th>
                   </tr>
                 </thead>
                 <tbody>

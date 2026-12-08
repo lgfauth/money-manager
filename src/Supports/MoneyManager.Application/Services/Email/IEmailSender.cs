@@ -13,7 +13,10 @@ public interface IEmailSender
     Task<EmailSendResult> SendAsync(EmailMessage message, CancellationToken cancellationToken);
 }
 
-/// <summary>E-mail já montado, com os IDs usados nos logs.</summary>
+/// <summary>
+/// E-mail já montado, com os IDs usados nos logs. <see cref="Headers"/> são cabeçalhos extras (ex.:
+/// <c>List-Unsubscribe</c>), que podem conter link com token: só os nomes podem ir para log.
+/// </summary>
 public sealed record EmailMessage(
     string OutboxItemId,
     string? UserId,
@@ -21,7 +24,8 @@ public sealed record EmailMessage(
     string To,
     string Subject,
     string Html,
-    string Text);
+    string Text,
+    IReadOnlyDictionary<string, string>? Headers = null);
 
 /// <summary>Resultado do envio.</summary>
 public enum EmailSendStatus

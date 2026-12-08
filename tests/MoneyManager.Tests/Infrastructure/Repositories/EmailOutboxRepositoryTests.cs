@@ -89,10 +89,10 @@ public class EmailOutboxRepositoryTests
         // Act
         var update = Render(EmailOutboxRepository.BuildSentUpdate(Now));
 
-        // Assert — os valores (link com token) saem do documento
+        // Assert — os valores e os cabeçalhos (link com token) saem do documento
         Assert.Equal(new BsonDocument { { "status", "Sent" }, { "sentAt", Now }, { "updatedAt", Now } }, update["$set"].AsBsonDocument);
         Assert.Equal(
-            new BsonDocument { { "placeholders", 1 }, { "sendingStartedAt", 1 }, { "failureReason", 1 } },
+            new BsonDocument { { "placeholders", 1 }, { "headers", 1 }, { "sendingStartedAt", 1 }, { "failureReason", 1 } },
             update["$unset"].AsBsonDocument);
     }
 
@@ -126,7 +126,7 @@ public class EmailOutboxRepositoryTests
             { "failureReason", "Resend respondeu 422" },
             { "updatedAt", Now },
         }, update["$set"].AsBsonDocument);
-        Assert.Equal(new BsonDocument { { "placeholders", 1 }, { "sendingStartedAt", 1 } }, update["$unset"].AsBsonDocument);
+        Assert.Equal(new BsonDocument { { "placeholders", 1 }, { "headers", 1 }, { "sendingStartedAt", 1 } }, update["$unset"].AsBsonDocument);
     }
 
     [Fact]
@@ -176,9 +176,31 @@ public class EmailOutboxRepositoryTests
         Assert.Equal("Pending", document["status"].AsString);
         Assert.False(document.Contains("userId"));
         Assert.False(document.Contains("placeholders"));
+        Assert.False(document.Contains("headers"));
         Assert.False(document.Contains("sendingStartedAt"));
         Assert.False(document.Contains("failureReason"));
         Assert.False(document.Contains("sentAt"));
+    }
+
+    [Fact]
+    public void Serialization_WithHeaders_ShouldStoreThemByName()
+    {
+        // Arrange
+        var item = new EmailOutboxItem
+        {
+            Id = Id,
+            ToEmail = "a@b.com",
+            Type = EmailType.InactivityReminder,
+            Headers = new Dictionary<string, string> { ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click" },
+        };
+
+        // Act
+        var document = item.ToBsonDocument();
+        var restored = BsonSerializer.Deserialize<EmailOutboxItem>(document);
+
+        // Assert
+        Assert.Equal(new BsonDocument("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"), document["headers"].AsBsonDocument);
+        Assert.Equal(item.Headers, restored.Headers);
     }
 
     private static RenderArgs<EmailOutboxItem> RenderArgs() =>

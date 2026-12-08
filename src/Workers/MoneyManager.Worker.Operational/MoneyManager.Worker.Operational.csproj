@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Os testes cobrem os processadores e as opções, que são internos -->
+    <InternalsVisibleTo Include="MoneyManager.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\Supports\MoneyManager.Application\MoneyManager.Application.csproj" />
     <ProjectReference Include="..\..\Supports\MoneyManager.Infrastructure\MoneyManager.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Supports\MoneyManager.Domain\MoneyManager.Domain.csproj" />

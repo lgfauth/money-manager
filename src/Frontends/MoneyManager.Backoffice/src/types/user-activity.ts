@@ -1,7 +1,15 @@
 // Espelha os DTOs de GET /api/admin/user-activity (UserActivityListRequestDto e UserActivityResponseDtos)
 
-// Faixa de inatividade calculada pelo último acesso
-export type UserActivityRange = "all" | "last30" | "30to45" | "45to60" | "over60" | "noRecord";
+// Faixa de inatividade calculada pelo último acesso; "finalNoticeSent" lista quem recebeu o aviso
+// final do ciclo atual, ordenado pela data a partir da qual a conta pode ser excluída
+export type UserActivityRange =
+  | "all"
+  | "last30"
+  | "30to45"
+  | "45to60"
+  | "over60"
+  | "noRecord"
+  | "finalNoticeSent";
 
 export type UserActivityFilters = {
   range: UserActivityRange;
@@ -27,6 +35,12 @@ export interface UserActivityItemDto {
   lastAccessAt: string | null;
   lastPlatform: UserPlatform | string | null;
   daysWithoutAccess: number | null;
+  // Avisos de ausência do ciclo atual (especificação 014); nulos se não houve
+  reminderSentAt: string | null;
+  finalNoticeSentAt: string | null;
+  deletionEligibleAt: string | null;
+  // Desde quando a pessoa desativou os lembretes; nulo se estão ativos
+  inactivityRemindersDisabledAt: string | null;
 }
 
 // Considera a busca, mas não a faixa

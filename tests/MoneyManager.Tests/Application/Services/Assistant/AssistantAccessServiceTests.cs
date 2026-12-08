@@ -25,7 +25,7 @@ public class AssistantAccessServiceTests
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly IAssistantMessageRepository _messages = Substitute.For<IAssistantMessageRepository>();
     private readonly IAssistantSettingsRepository _settings = Substitute.For<IAssistantSettingsRepository>();
-    private readonly IRepository<UserSettings> _userSettings = Substitute.For<IRepository<UserSettings>>();
+    private readonly IUserSettingsRepository _userSettings = Substitute.For<IUserSettingsRepository>();
     private readonly ISubscriptionService _subscriptions = Substitute.For<ISubscriptionService>();
     private readonly AssistantOptions _options = new() { TimeoutSeconds = 30, ConsentVersion = ConsentVersion };
 

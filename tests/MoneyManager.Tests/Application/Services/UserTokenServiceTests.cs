@@ -223,11 +223,122 @@ public class UserTokenServiceTests
         await _tokens.Received(1).InvalidateActiveAsync(UserId, UserTokenPurpose.EmailConfirmation, Now);
     }
 
-    private static UserToken Token(DateTime? expiresAt = null, DateTime? usedAt = null, DateTime? invalidatedAt = null) => new()
+    // --- Tokens reutilizáveis (desativação dos lembretes de ausência) ---
+
+    [Fact]
+    public async Task IssueReusableAsync_ShouldStoreTheHashWithoutInvalidatingPreviousTokens()
+    {
+        // Act
+        var rawToken = await _service.IssueReusableAsync(
+            UserId, UserTokenPurpose.InactivityReminderOptOut, Email, TimeSpan.FromDays(90));
+
+        // Assert — o token anterior continua valendo
+        await _tokens.DidNotReceive().InvalidateActiveAsync(
+            Arg.Any<string>(), Arg.Any<UserTokenPurpose>(), Arg.Any<DateTime>());
+        await _tokens.Received(1).AddAsync(Arg.Is<UserToken>(t =>
+            t.UserId == UserId
+            && t.Purpose == UserTokenPurpose.InactivityReminderOptOut
+            && t.TokenHash == UserTokenService.Hash(rawToken)
+            && t.ExpiresAt == Now.AddDays(90)));
+    }
+
+    [Fact]
+    public async Task IssueReusableAsync_WithoutEmail_ShouldThrow()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.IssueReusableAsync(UserId, UserTokenPurpose.InactivityReminderOptOut, " ", TimeSpan.FromDays(90)));
+    }
+
+    [Fact]
+    public async Task ValidateReusableAsync_WithValidToken_ShouldReturnItWithoutConsuming()
+    {
+        // Arrange
+        var token = Token(purpose: UserTokenPurpose.InactivityReminderOptOut);
+        _tokens.GetByHashAsync(UserTokenService.Hash("token-claro")).Returns(token);
+
+        // Act
+        var result = await _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut);
+
+        // Assert
+        Assert.Same(token, result);
+        await _tokens.DidNotReceive().TryConsumeAsync(Arg.Any<string>(), Arg.Any<DateTime>());
+    }
+
+    [Fact]
+    public async Task ValidateReusableAsync_UsedTwice_ShouldStillBeValid()
+    {
+        // Arrange
+        _tokens.GetByHashAsync(UserTokenService.Hash("token-claro"))
+            .Returns(Token(purpose: UserTokenPurpose.InactivityReminderOptOut));
+
+        // Act
+        await _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut);
+        var second = await _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut);
+
+        // Assert
+        Assert.NotNull(second);
+    }
+
+    [Fact]
+    public async Task ValidateReusableAsync_WithExpiredToken_ShouldThrowExpired()
+    {
+        // Arrange — vence exatamente agora
+        _tokens.GetByHashAsync(UserTokenService.Hash("token-claro"))
+            .Returns(Token(expiresAt: Now, purpose: UserTokenPurpose.InactivityReminderOptOut));
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut));
+        Assert.Equal(UserTokenException.ExpiredCode, ex.Code);
+    }
+
+    [Fact]
+    public async Task ValidateReusableAsync_WithInvalidatedToken_ShouldThrowInvalid()
+    {
+        // Arrange
+        _tokens.GetByHashAsync(UserTokenService.Hash("token-claro"))
+            .Returns(Token(invalidatedAt: Now.AddDays(-1), purpose: UserTokenPurpose.InactivityReminderOptOut));
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut));
+        Assert.Equal(UserTokenException.InvalidCode, ex.Code);
+    }
+
+    [Theory]
+    [InlineData(UserTokenPurpose.EmailConfirmation)]
+    [InlineData(UserTokenPurpose.PasswordReset)]
+    public async Task ValidateReusableAsync_WithTokenOfAnotherPurpose_ShouldThrowInvalid(UserTokenPurpose otherPurpose)
+    {
+        // Arrange — link de confirmação ou recuperação usado no lugar do de desativação
+        _tokens.GetByHashAsync(UserTokenService.Hash("token-claro")).Returns(Token(purpose: otherPurpose));
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            _service.ValidateReusableAsync("token-claro", UserTokenPurpose.InactivityReminderOptOut));
+        Assert.Equal(UserTokenException.InvalidCode, ex.Code);
+    }
+
+    [Theory]
+    [InlineData("desconhecido")]
+    [InlineData("")]
+    public async Task ValidateReusableAsync_WithUnknownOrEmptyToken_ShouldThrowInvalid(string rawToken)
+    {
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<UserTokenException>(() =>
+            _service.ValidateReusableAsync(rawToken, UserTokenPurpose.InactivityReminderOptOut));
+        Assert.Equal(UserTokenException.InvalidCode, ex.Code);
+    }
+
+    private static UserToken Token(
+        DateTime? expiresAt = null,
+        DateTime? usedAt = null,
+        DateTime? invalidatedAt = null,
+        UserTokenPurpose purpose = UserTokenPurpose.EmailConfirmation) => new()
     {
         Id = "6650a1b2c3d4e5f6a7b8c9d1",
         UserId = UserId,
-        Purpose = UserTokenPurpose.EmailConfirmation,
+        Purpose = purpose,
         TokenHash = UserTokenService.Hash("token-claro"),
         Email = Email,
         ExpiresAt = expiresAt ?? Now.AddDays(1),

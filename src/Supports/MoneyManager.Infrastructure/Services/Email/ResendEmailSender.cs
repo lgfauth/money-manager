@@ -13,9 +13,10 @@ namespace MoneyManager.Infrastructure.Services.Email;
 /// Provedor <c>Resend</c>: <c>POST /emails</c> da API HTTP do Resend, pelo <see cref="HttpClient"/>
 /// nomeado <see cref="EmailServiceCollectionExtensions.ResendHttpClientName"/>, sem pacote do Resend.
 /// O ID do item da fila vai como <c>Idempotency-Key</c>, para uma nova tentativa depois de um tempo
-/// esgotado não duplicar o e-mail. Erro de rede, tempo esgotado, 429 e 5xx são temporários; os demais
+/// esgotado não duplicar o e-mail. Os cabeçalhos extras do item (ex.: <c>List-Unsubscribe</c>) vão no
+/// campo <c>headers</c>. Erro de rede, tempo esgotado, 429 e 5xx são temporários; os demais
 /// 4xx são recusas definitivas. Logs e motivos levam só o status e o código de erro do Resend —
-/// nunca o endereço, o assunto, o conteúdo ou o corpo da resposta.
+/// nunca o endereço, o assunto, o conteúdo, os cabeçalhos ou o corpo da resposta.
 /// </summary>
 public sealed class ResendEmailSender : IEmailSender
 {
@@ -39,7 +40,8 @@ public sealed class ResendEmailSender : IEmailSender
                 To: [message.To],
                 Subject: message.Subject,
                 Html: message.Html,
-                Text: message.Text)),
+                Text: message.Text,
+                Headers: message.Headers is { Count: > 0 } headers ? new Dictionary<string, string>(headers) : null)),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ResendApiKey);
         request.Headers.TryAddWithoutValidation("Idempotency-Key", $"email-outbox-{message.OutboxItemId}");
@@ -127,5 +129,6 @@ public sealed class ResendEmailSender : IEmailSender
         [property: JsonPropertyName("to")] string[] To,
         [property: JsonPropertyName("subject")] string Subject,
         [property: JsonPropertyName("html")] string Html,
-        [property: JsonPropertyName("text")] string Text);
+        [property: JsonPropertyName("text")] string Text,
+        [property: JsonPropertyName("headers"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Headers);
 }

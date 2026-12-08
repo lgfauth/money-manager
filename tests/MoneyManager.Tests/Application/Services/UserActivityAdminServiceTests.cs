@@ -13,6 +13,7 @@ public class UserActivityAdminServiceTests
     private static readonly DateTimeOffset Now = new(2026, 12, 7, 15, 0, 0, TimeSpan.Zero);
     private static readonly DateTime NowUtc = Now.UtcDateTime;
 
+    // Faixas de último acesso; "aviso final enviado" não depende do acesso e é testada à parte
     private static readonly string[] AllRanges =
     [
         UserActivityAdminService.RangeLast30,
@@ -85,9 +86,36 @@ public class UserActivityAdminServiceTests
 
         // Assert
         Assert.False(filter.OnlyWithoutPresence);
+        Assert.False(filter.OnlyFinalNoticeSent);
         Assert.Null(filter.LastAccessFromUtc);
         Assert.Null(filter.LastAccessBeforeUtc);
         Assert.Equal("ana", filter.Search);
+    }
+
+    [Fact]
+    public void BuildFilter_FinalNoticeSent_ShouldFilterOnlyByTheNoticeAndKeepSearch()
+    {
+        // Act
+        var filter = UserActivityAdminService.BuildFilter("finalNoticeSent", "ana", NowUtc);
+
+        // Assert — sem limites de acesso: quem recebeu o aviso final pode ter qualquer último acesso
+        Assert.True(filter.OnlyFinalNoticeSent);
+        Assert.False(filter.OnlyWithoutPresence);
+        Assert.Null(filter.LastAccessFromUtc);
+        Assert.Null(filter.LastAccessBeforeUtc);
+        Assert.Equal("ana", filter.Search);
+    }
+
+    [Theory]
+    [InlineData("all")]
+    [InlineData("last30")]
+    [InlineData("30to45")]
+    [InlineData("45to60")]
+    [InlineData("over60")]
+    [InlineData("noRecord")]
+    public void BuildFilter_ExistingRanges_ShouldNotFilterByFinalNotice(string range)
+    {
+        Assert.False(UserActivityAdminService.BuildFilter(range, null, NowUtc).OnlyFinalNoticeSent);
     }
 
     [Fact]
@@ -143,6 +171,55 @@ public class UserActivityAdminServiceTests
         Assert.Equal(NowUtc.AddDays(-7), _receivedLimits!.Last7DaysFromUtc);
         Assert.Equal(20, _receivedSkip);
         Assert.Equal(10, _receivedLimit);
+    }
+
+    [Fact]
+    public async Task GetUserActivityAsync_FinalNoticeSent_ShouldPassTheFilterAndPaging()
+    {
+        // Act
+        await _service.GetUserActivityAsync(new UserActivityListRequestDto
+        {
+            Range = "finalNoticeSent",
+            Page = 2,
+            PageSize = 25,
+        });
+
+        // Assert
+        Assert.True(_receivedFilter!.OnlyFinalNoticeSent);
+        Assert.Equal(25, _receivedSkip);
+        Assert.Equal(25, _receivedLimit);
+    }
+
+    [Fact]
+    public async Task GetUserActivityAsync_WithNoticesOfCurrentCycle_ShouldMapNoticeDatesAndPreference()
+    {
+        // Arrange — datas já filtradas pelo ciclo atual no repositório
+        var reminderAt = NowUtc.AddDays(-15);
+        var finalAt = NowUtc.AddDays(-2);
+        var deletionAt = finalAt.AddDays(15);
+        var disabledAt = NowUtc.AddDays(-20);
+        ArrangePage(Page(new UserActivityAdminRecord
+        {
+            UserId = "u3",
+            Name = "Carla",
+            Email = "u3@exemplo.com",
+            UserCreatedAt = NowUtc.AddDays(-200),
+            Presence = new UserPresence { UserId = "u3", LastAccessAt = NowUtc.AddDays(-62) },
+            ReminderSentAt = reminderAt,
+            FinalNoticeSentAt = finalAt,
+            DeletionEligibleAt = deletionAt,
+            InactivityRemindersDisabledAt = disabledAt,
+        }));
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        var item = Assert.Single(result.Items);
+        Assert.Equal(reminderAt, item.ReminderSentAt);
+        Assert.Equal(finalAt, item.FinalNoticeSentAt);
+        Assert.Equal(deletionAt, item.DeletionEligibleAt);
+        Assert.Equal(disabledAt, item.InactivityRemindersDisabledAt);
     }
 
     [Fact]
@@ -213,6 +290,11 @@ public class UserActivityAdminServiceTests
         Assert.Equal("Expired", item.SubscriptionStatus);
         Assert.False(item.IsPremiumActive);
         Assert.Equal(oldestPresence, result.NoRecordSince);
+        // Sem avisos de ausência e com os lembretes ativos
+        Assert.Null(item.ReminderSentAt);
+        Assert.Null(item.FinalNoticeSentAt);
+        Assert.Null(item.DeletionEligibleAt);
+        Assert.Null(item.InactivityRemindersDisabledAt);
     }
 
     [Fact]

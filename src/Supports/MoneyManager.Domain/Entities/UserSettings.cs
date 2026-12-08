@@ -41,6 +41,12 @@ public class UserSettings
     [BsonElement("assistantConsentVersion")]
     public string? AssistantConsentVersion { get; set; }
 
+    // Lembretes de ausência por e-mail (especificação 014): vazio = ativos; com data = desativados
+    // desde então. O aviso final de inatividade é enviado mesmo com os lembretes desativados.
+    // Gravado só por endpoint próprio, nunca pelo PUT geral das configurações.
+    [BsonElement("inactivityRemindersDisabledAt")]
+    public DateTime? InactivityRemindersDisabledAt { get; set; }
+
     [BsonElement("createdAt")]
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

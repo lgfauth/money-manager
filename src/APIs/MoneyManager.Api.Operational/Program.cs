@@ -66,6 +66,8 @@ if (!Uri.TryCreate(emailOptions.WebBaseUrl, UriKind.Absolute, out var webBaseUri
 builder.Services.AddSingleton(emailOptions);
 builder.Services.AddScoped<IEmailOutboxService, EmailOutboxService>();
 builder.Services.AddScoped<IUserTokenService, UserTokenService>();
+// Desativação dos lembretes de ausência pelo link do e-mail, sem login (especificação 014)
+builder.Services.AddScoped<IInactivityReminderOptOutService, InactivityReminderOptOutService>();
 // Bloqueio de quem passou do prazo sem confirmar o e-mail: desligado por padrão
 // (EmailConfirmation__EnforceAfterDeadline); só ligar com o envio pelo domínio funcionando
 builder.Services.AddSingleton(
@@ -183,6 +185,8 @@ builder.Services.AddRateLimiter(options =>
     });
     // Perguntas ao assistente: por usuário, Assistant:RateLimitPerMinute por minuto
     options.AddPolicy<string, AssistantRateLimiterPolicy>(AssistantRateLimiterPolicy.PolicyName);
+    // Preferências de e-mail sem login (link e clique único dos lembretes): por IP, fora do "auth"
+    options.AddPolicy<string, EmailPreferencesRateLimiterPolicy>(EmailPreferencesRateLimiterPolicy.PolicyName);
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 });
 

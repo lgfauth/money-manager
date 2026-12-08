@@ -1,6 +1,12 @@
 // Espelha os DTOs de /api/admin/email-templates (EmailTemplateRequestDtos e EmailTemplateResponseDtos)
 
-export type EmailType = "EmailConfirmation" | "PasswordReset" | "PasswordChanged" | "EmailChangedNotice";
+export type EmailType =
+  | "EmailConfirmation"
+  | "PasswordReset"
+  | "PasswordChanged"
+  | "EmailChangedNotice"
+  | "InactivityReminder"
+  | "InactivityFinalNotice";
 
 // Placeholders vêm sem as chaves (ex.: "link" para {{link}})
 export interface EmailTemplateSummaryDto {

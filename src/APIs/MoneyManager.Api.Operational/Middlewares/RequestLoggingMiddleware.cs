@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Http.Extensions;
 using MoneyManager.Observability;
 
 namespace MoneyManager.Presentation.Middlewares;
@@ -22,7 +23,7 @@ public class RequestLoggingMiddleware
             ["source"] = "Api",
             ["httpMethod"] = request.Method,
             ["path"] = request.Path.Value,
-            ["queryString"] = request.QueryString.HasValue ? request.QueryString.Value : null
+            ["queryString"] = SanitizeQueryString(request.QueryString)
         });
 
         Exception? caughtException = null;
@@ -46,5 +47,31 @@ public class RequestLoggingMiddleware
             var success = caughtException == null && context.Response.StatusCode < 500;
             processLogger.Finish(success, caughtException);
         }
+    }
+
+    /// <summary>Parâmetros da query string cujo valor nunca vai para o log (ex.: token de links de e-mail).</summary>
+    public static readonly IReadOnlySet<string> SensitiveQueryKeys =
+        new HashSet<string>(["token"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Query string para o log, com o valor dos parâmetros sensíveis trocado por <c>***</c>;
+    /// <c>null</c> quando não há query string.
+    /// </summary>
+    public static string? SanitizeQueryString(QueryString queryString)
+    {
+        if (!queryString.HasValue)
+            return null;
+
+        var parameters = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryString.Value);
+        var builder = new QueryBuilder();
+        foreach (var (key, values) in parameters)
+        {
+            if (SensitiveQueryKeys.Contains(key))
+                builder.Add(key, "***");
+            else
+                builder.Add(key, values.Select(value => value ?? string.Empty));
+        }
+
+        return builder.ToQueryString().Value;
     }
 }

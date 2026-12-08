@@ -435,6 +435,14 @@ public class MongoContext
         await userTokensCollection.Indexes.CreateOneAsync(BuildUserTokenHashIndex());
         await userTokensCollection.Indexes.CreateOneAsync(BuildUserTokenUserPurposeIndex());
 
+        // Controle dos avisos de ausência (especificação 014): um documento por usuário
+        if (!collectionNames.Contains(UserInactivityNoticeRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(UserInactivityNoticeRepository.CollectionName);
+        }
+        var userInactivityNoticesCollection = _database.GetCollection<UserInactivityNotice>(UserInactivityNoticeRepository.CollectionName);
+        await userInactivityNoticesCollection.Indexes.CreateOneAsync(BuildUserInactivityNoticeUserIdIndex());
+
         await CreateAssistantCollectionsAndIndexesAsync(collectionNames);
     }
 
@@ -529,6 +537,19 @@ public class MongoContext
         new(Builders<UserToken>.IndexKeys
             .Ascending(t => t.UserId)
             .Ascending(t => t.Purpose));
+
+    /// <summary>Nome do índice único do controle de avisos de ausência por usuário.</summary>
+    public const string UserInactivityNoticeUserIdIndexName = "userId_unique";
+
+    /// <summary>
+    /// Índice único sobre <c>userId</c>: um documento de controle por usuário. É ele que faz a
+    /// reserva perdida de um aviso (upsert com o filtro sem casar) falhar com chave duplicada, em vez
+    /// de criar um segundo documento.
+    /// </summary>
+    public static CreateIndexModel<UserInactivityNotice> BuildUserInactivityNoticeUserIdIndex() =>
+        new(
+            Builders<UserInactivityNotice>.IndexKeys.Ascending(n => n.UserId),
+            new CreateIndexOptions { Name = UserInactivityNoticeUserIdIndexName, Unique = true });
 
     /// <summary>
     /// Coleções e índices do assistente financeiro (especificação 009). O documento de

@@ -32,7 +32,7 @@ public class UserSettingsServiceTests
         };
 
         var settingsList = new List<UserSettings> { settings };
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(settingsList);
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
 
@@ -50,7 +50,7 @@ public class UserSettingsServiceTests
     {
         // Arrange
         var userId = "user123";
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(new List<UserSettings>());
         settingsRepo.AddAsync(Arg.Any<UserSettings>()).Returns(x => x.Arg<UserSettings>());
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
@@ -70,7 +70,7 @@ public class UserSettingsServiceTests
     {
         // Arrange
         var userId = "user123";
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(new List<UserSettings>());
         settingsRepo.AddAsync(Arg.Any<UserSettings>()).Returns(x => x.Arg<UserSettings>());
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
@@ -110,7 +110,7 @@ public class UserSettingsServiceTests
         };
 
         var settingsList = new List<UserSettings> { existingSettings };
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(settingsList);
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
 
@@ -146,7 +146,7 @@ public class UserSettingsServiceTests
         };
 
         var settingsList = new List<UserSettings> { existingSettings };
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(settingsList);
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
 
@@ -174,7 +174,7 @@ public class UserSettingsServiceTests
         };
 
         var settingsList = new List<UserSettings> { settings1, settings2 };
-        var settingsRepo = Substitute.For<IRepository<UserSettings>>();
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
         settingsRepo.GetAllAsync().Returns(settingsList);
         _unitOfWorkMock.UserSettings.Returns(settingsRepo);
 
@@ -184,5 +184,104 @@ public class UserSettingsServiceTests
         // Assert
         Assert.Equal(userId, result.UserId);
         Assert.Equal("BRL", result.Currency);
+    }
+
+    [Fact]
+    public async Task UpdateSettingsAsync_ShouldNotChangeInactivityRemindersPreference()
+    {
+        // Arrange: o Web envia o objeto parcial, sem a preferência de lembretes
+        var userId = "user123";
+        var disabledAt = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        var existingSettings = new UserSettings
+        {
+            Id = "settings123",
+            UserId = userId,
+            InactivityRemindersDisabledAt = disabledAt
+        };
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
+        settingsRepo.GetAllAsync().Returns(new List<UserSettings> { existingSettings });
+        _unitOfWorkMock.UserSettings.Returns(settingsRepo);
+
+        // Act
+        var result = await _userSettingsService.UpdateSettingsAsync(userId, new UserSettings { Currency = "USD" });
+
+        // Assert
+        Assert.Equal(disabledAt, result.InactivityRemindersDisabledAt);
+    }
+
+    [Fact]
+    public async Task SetInactivityRemindersAsync_WhenDisabling_ShouldDisableAtomicallyAndReturnDate()
+    {
+        // Arrange
+        var userId = "user123";
+        var disabledAt = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
+        settingsRepo.DisableInactivityRemindersAsync(userId, Arg.Any<DateTime>())
+            .Returns(new UserSettings { UserId = userId, InactivityRemindersDisabledAt = disabledAt });
+        _unitOfWorkMock.UserSettings.Returns(settingsRepo);
+
+        // Act
+        var result = await _userSettingsService.SetInactivityRemindersAsync(userId, enabled: false);
+
+        // Assert
+        Assert.False(result.Enabled);
+        Assert.Equal(disabledAt, result.DisabledAt);
+        await settingsRepo.DidNotReceive().EnableInactivityRemindersAsync(Arg.Any<string>(), Arg.Any<DateTime>());
+        await settingsRepo.DidNotReceive().UpdateAsync(Arg.Any<UserSettings>());
+    }
+
+    [Fact]
+    public async Task SetInactivityRemindersAsync_WhenAlreadyDisabled_ShouldKeepOriginalDateFromRepository()
+    {
+        // Arrange: o repositório mantém a data original da primeira desativação
+        var userId = "user123";
+        var originalDate = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
+        settingsRepo.DisableInactivityRemindersAsync(userId, Arg.Any<DateTime>())
+            .Returns(new UserSettings { UserId = userId, InactivityRemindersDisabledAt = originalDate });
+        _unitOfWorkMock.UserSettings.Returns(settingsRepo);
+
+        // Act
+        var result = await _userSettingsService.SetInactivityRemindersAsync(userId, enabled: false);
+
+        // Assert
+        Assert.Equal(originalDate, result.DisabledAt);
+    }
+
+    [Fact]
+    public async Task SetInactivityRemindersAsync_WhenEnabling_ShouldClearDate()
+    {
+        // Arrange
+        var userId = "user123";
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
+        settingsRepo.EnableInactivityRemindersAsync(userId, Arg.Any<DateTime>())
+            .Returns(new UserSettings { UserId = userId, InactivityRemindersDisabledAt = null });
+        _unitOfWorkMock.UserSettings.Returns(settingsRepo);
+
+        // Act
+        var result = await _userSettingsService.SetInactivityRemindersAsync(userId, enabled: true);
+
+        // Assert
+        Assert.True(result.Enabled);
+        Assert.Null(result.DisabledAt);
+        await settingsRepo.DidNotReceive().DisableInactivityRemindersAsync(Arg.Any<string>(), Arg.Any<DateTime>());
+    }
+
+    [Fact]
+    public async Task SetInactivityRemindersAsync_WhenEnablingWithoutSettings_ShouldReturnEnabledWithoutCreating()
+    {
+        // Arrange: sem documento de configurações, os lembretes já estão ativos
+        var userId = "user123";
+        var settingsRepo = Substitute.For<IUserSettingsRepository>();
+        settingsRepo.EnableInactivityRemindersAsync(userId, Arg.Any<DateTime>()).Returns((UserSettings?)null);
+        _unitOfWorkMock.UserSettings.Returns(settingsRepo);
+
+        // Act
+        var result = await _userSettingsService.SetInactivityRemindersAsync(userId, enabled: true);
+
+        // Assert
+        Assert.True(result.Enabled);
+        Assert.Null(result.DisabledAt);
+        await settingsRepo.DidNotReceive().AddAsync(Arg.Any<UserSettings>());
     }
 }

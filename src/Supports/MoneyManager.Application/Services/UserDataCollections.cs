@@ -83,6 +83,7 @@ public static class UserDataCollections
         Create<UserPresence>("user_presences", u => u.UserPresences),
         Create<EmailOutboxItem>("email_outbox", u => u.EmailOutbox),
         Create<UserToken>("user_tokens", u => u.UserTokens),
+        Create<UserInactivityNotice>("user_inactivity_notices", u => u.UserInactivityNotices),
 
         // Assistente financeiro: propostas e mensagens antes das conversas a que pertencem
         Create<AssistantPendingAction>("assistant_pending_actions", u => u.AssistantPendingActions),

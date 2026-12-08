@@ -9,7 +9,8 @@ public sealed record RenderedEmail(string Subject, string Html, string Text);
 /// Monta o e-mail a partir do template e dos valores dos placeholders. A substituição é feita numa
 /// única passada, então um valor que contenha <c>{{...}}</c> não é substituído de novo. No HTML os
 /// valores são escapados (um nome com <c>&lt;script&gt;</c> vira texto); no texto puro e no assunto,
-/// não. Placeholder sem valor vira texto vazio.
+/// não. Placeholder sem valor vira texto vazio. Os nomes não diferenciam maiúsculas
+/// (<c>{{diasSemAcesso}}</c> e <c>{{diassemacesso}}</c> são o mesmo placeholder).
 /// </summary>
 public static partial class EmailRenderer
 {
@@ -18,7 +19,7 @@ public static partial class EmailRenderer
 
     public static RenderedEmail Render(EmailTemplateContent template, IReadOnlyDictionary<string, string>? values)
     {
-        values ??= new Dictionary<string, string>();
+        values = ToCaseInsensitive(values);
 
         var subject = ReplaceLineBreaks(Replace(template.Subject, values, htmlEncode: false));
         var contentHtml = Replace(template.Html, values, htmlEncode: true);
@@ -37,10 +38,19 @@ public static partial class EmailRenderer
             .Distinct()
             .ToList();
 
+    // A fila guarda os nomes em minúsculas; o catálogo e os dados de exemplo, como no template
+    private static Dictionary<string, string> ToCaseInsensitive(IReadOnlyDictionary<string, string>? values)
+    {
+        var lookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in values ?? new Dictionary<string, string>())
+            lookup[name] = value;
+        return lookup;
+    }
+
     private static string Replace(string text, IReadOnlyDictionary<string, string> values, bool htmlEncode)
         => PlaceholderRegex().Replace(text, match =>
         {
-            var name = match.Groups[1].Value.ToLowerInvariant();
+            var name = match.Groups[1].Value;
             var value = values.TryGetValue(name, out var found) ? found ?? string.Empty : string.Empty;
             return htmlEncode ? EmailTemplateCatalog.HtmlEncode(value) : value;
         });

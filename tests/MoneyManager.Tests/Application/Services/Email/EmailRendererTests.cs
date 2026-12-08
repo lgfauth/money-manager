@@ -134,4 +134,22 @@ public class EmailRendererTests
         // Assert
         Assert.Equal(["nome", "link", "desconhecido"], names);
     }
+
+    [Theory]
+    [InlineData("diassemacesso")]
+    [InlineData("diasSemAcesso")]
+    [InlineData("DIASSEMACESSO")]
+    public void Render_WithCamelCasePlaceholder_ShouldFindTheValueRegardlessOfCase(string valueName)
+    {
+        // Arrange — a fila guarda em minúsculas; o catálogo e os exemplos, como no template
+        var template = new EmailTemplateContent("{{diasSemAcesso}} dias", "<p>{{diasSemAcesso}}</p>", "{{diassemacesso}}");
+
+        // Act
+        var email = EmailRenderer.Render(template, new Dictionary<string, string> { [valueName] = "45" });
+
+        // Assert
+        Assert.Equal("45 dias", email.Subject);
+        Assert.Contains("<p>45</p>", email.Html);
+        Assert.Contains("45", email.Text);
+    }
 }

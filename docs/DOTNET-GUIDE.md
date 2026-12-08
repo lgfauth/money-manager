@@ -13,7 +13,7 @@ The .NET solution (`MoneyManager.sln`) is organized into four project groups und
 | `src/Supports/MoneyManager.Infrastructure` | Class Library (.NET 10) | MongoDB context, migrations and repositories, JWT token service, AES encryption, AI receipt analysis, Banco MCP (Open Finance) client, EfiBank payment gateway, process log store, worker command queue |
 | `src/Supports/MoneyManager.Observability` | Class Library (.NET 10) | Structured process logging (`IProcessLogger`, `ProcessLogger`, `IProcessLogStore`) |
 | `src/Workers/MoneyManager.Worker.Operational` | .NET Generic Host Worker (.NET 10) | Background jobs: recurring transactions, daily reminders, credit-card invoice status, financial-health snapshots, bank sync (Open Finance), subscription expiration, e-mail outbox |
-| `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services and Presentation controllers |
+| `tests/MoneyManager.Tests` | xUnit Test Project (.NET 10) | Unit tests covering Application services, Presentation controllers and Worker processors and options |
 | `tests/MoneyManager.Assistant.Evals` | Console (.NET 10), not a test project | Assistant evaluation: 34 cases in `cases.json` run against the real `AssistantService` on a seeded `MoneyManagerEvals` database; not run by `dotnet test` (paid API). See `docs/PROJECT_SETUP.md` |
 
 ---
@@ -542,11 +542,25 @@ services.AddScoped<MyJobProcessor>();
 services.AddHostedService<MyJobWorker>();
 ```
 
-**Step 4 — Add schedule options**: each worker has its own `*ScheduleOptions` class in `WorkerHost/Options/` with a `SectionName` constant (e.g. `SubscriptionExpirationScheduleOptions`), bound in `ServiceCollectionExtensions` with `.ValidateOnStart()`, plus the matching section in the Worker's `appsettings.json`.
+**Step 4 — Add schedule options**: each worker has its own `*ScheduleOptions` class in `WorkerHost/Options/` with a `SectionName` constant (e.g. `SubscriptionExpirationScheduleOptions`), bound in `ServiceCollectionExtensions` with `.ValidateOnStart()`, plus the matching section in the Worker's `appsettings.json`. `ValidateOnStart` alone does not enforce `[Range]` attributes; when a wrong value would change who is affected, validate explicitly (`.Validate(...)` or an `IValidateOptions<T>` such as `InactivityNoticeScheduleOptionsValidation`) so the Worker refuses to start with a clear message.
 
 > Real workers receive `WorkerCommandQueueService` to honour backoffice commands.
 > The worker starts and finishes the process log around the processor call so the
 > execution appears in `worker_process_logs`.
+
+**Daily jobs and schedule changes**: the older daily workers (e.g. `AssistantRetentionWorker`)
+run as soon as the schedule is changed in the Backoffice, because the computed due slot no
+longer matches the one stored at startup. A job with external effects must not do that:
+`InactivityNoticeWorker` uses `DailyRunTracker`, which takes the latest due slot as the new
+baseline (without running) at startup and on every hour/minute/time-zone change, and runs only
+when a new slot of the same schedule comes due.
+
+**Testing a worker**: `tests/MoneyManager.Tests` references the Worker project, and the Worker
+exposes its internal types to it (`InternalsVisibleTo` in the `.csproj`). Test the processor with
+substitutes (`IProcessLogger`, the Application service, `ITimeProvider`), the options validation
+(including the real registration through `AddWorkerHost` with in-memory configuration) and pure
+scheduling helpers. Tests live in `tests/MoneyManager.Tests/Worker/`. The loop itself depends on
+`WorkerCommandQueueService` (MongoDB) and is checked manually with `run-now`.
 
 ### 3.4.1 Sending E-mail (Outbox Queue)
 
@@ -575,7 +589,16 @@ await _emailOutboxService.EnqueueAsync(
   sample values). The catalog tests check that the defaults use only allowed placeholders and
   contain the required ones. The Backoffice seeder then creates its row in `email_templates` and
   the admin can edit it; the validator and the Backoffice page read the placeholders from the
-  catalog, so nothing else changes.
+  catalog, so nothing else changes (only the `EmailType` union in the Backoffice
+  `src/types/email-template.ts`). Placeholder names are case-insensitive: the queue stores them in
+  lowercase and `EmailRenderer` looks them up ignoring case, so a camelCase name such as
+  `diasSemAcesso` works in the catalog, the templates and the sample values.
+- Extra e-mail headers (e.g. `List-Unsubscribe` of the inactivity reminder, built by
+  `InactivityReminderOptOutService.BuildUnsubscribeHeaders`) go through the `EnqueueAsync`
+  overload with `headers`. Header names accept letters, digits and hyphens and values cannot have
+  line breaks (`ArgumentException`). They may carry a token, so they are erased with the
+  placeholders after sending, `ResendEmailSender` sends them in the `headers` field and
+  `LogEmailSender` logs only their names.
 - The Worker renders with the template stored in `email_templates` (edited in the Backoffice),
   falling back to the catalog default (`EmailTemplateCatalog.ContentOrDefault`). Only the
   Backoffice API converts Markdown (Markdig, in `EmailTemplateMarkdownConverter`); the Application
@@ -612,6 +635,15 @@ await _userTokenService.ConsumeAsync(token); // throws Used / Invalid / Expired
   so two requests with the same link never both succeed.
 - Invalidation sets `InvalidatedAt` and keeps the document; the TTL index removes tokens 7 days
   after `expiresAt`, so an old link is still reported as expired instead of invalid.
+- A link that may be used many times (the inactivity reminder opt-out,
+  `UserTokenPurpose.InactivityReminderOptOut`) uses `IssueReusableAsync`, which does not invalidate
+  older tokens, and `ValidateReusableAsync`, which throws `Invalid`/`Expired` but never marks the
+  token as used.
+- A token in a URL query string (`?token=…`) is masked as `***` by
+  `RequestLoggingMiddleware.SanitizeQueryString` (keys in `SensitiveQueryKeys`), and the NLog rules of
+  the Operational API drop the `Information` logs of `Microsoft.AspNetCore.Hosting.Diagnostics` and
+  `RedirectResultExecutor`, which would write the full URL. A new sensitive query parameter goes into
+  `SensitiveQueryKeys`.
 - User-requested sends are rate limited by `EmailSendLimits.GetRetryAfter` over the user's
   `email_outbox` items of the same type; refuse with `EmailSendLimitException(retryAfter)`.
 - Endpoints that take an e-mail address without a session (password reset request) must not reveal
@@ -992,6 +1024,7 @@ external integration, add its requirement to the matching lists. When reading a 
 
 - **Rate limiting on auth endpoints**: Fixed-window limiter (10 req/min) applied to the `auth` policy on login/register endpoints.
 - **Rate limiting on the assistant**: the `assistant` policy (`RateLimiting/AssistantRateLimiterPolicy.cs`, an `IRateLimiterPolicy<string>`) gives each user a one-minute fixed window of `Assistant:RateLimitPerMinute` questions and answers `429` in the `ApiErrorResponse` format with `Retry-After`. It partitions by the JWT user, so `app.UseRateLimiter()` runs **after** `app.UseAuthentication()` in `Program.cs`.
+- **Rate limiting on public e-mail preference links**: the `email-preferences` policy (`RateLimiting/EmailPreferencesRateLimiterPolicy.cs`) gives each IP a one-minute fixed window of 20 requests on `EmailPreferencesController`. It is separate from the global `auth` fixed window so that mailbox providers' one-click unsubscribes never compete with logins.
 
 - **Token blacklist for logout and account deletion**: `ITokenBlacklistService` (in-memory) tracks revoked JTIs so logout is effective within the token's remaining lifetime. `HttpContext.EndSession(blacklist)` (`Extensions/SessionTerminationExtensions.cs`) revokes the current JTI and deletes the `mm_access_token` and `mm_refresh_token` cookies; it is used by `AuthController.Logout` and, after a successful deletion, by `AccountDeletionController.DeleteAccount`. The list is per instance and lost on restart, which is acceptable while the API runs as a single instance (the access token expires in 1 hour and the refresh token stops working once the user is gone). `AuthController.Logout` also calls `IAuthService.RevokeRefreshTokenAsync` before `EndSession`, so the refresh token cannot renew the session afterwards; a failure there is logged and does not block the logout.
 

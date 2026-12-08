@@ -91,7 +91,7 @@ URLs por cenário:
 | `operational` / `full` | http://localhost:5000 | http://localhost:3000 |
 | `all` | ambas acima | ambos acima |
 
-> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados, a importação de fatura, a importação de extrato em PDF, imagens ou planilha e a fila de e-mails.
+> O Worker (`src/Workers/MoneyManager.Worker.Operational`) não tem porta: é iniciado em `full`, `worker` e `all` e processa os jobs agendados (inclusive os avisos de ausência para usuários inativos, às 10h de Brasília), a importação de fatura, a importação de extrato em PDF, imagens ou planilha e a fila de e-mails.
 
 ### Opção 2: Executar por processo
 
@@ -200,7 +200,8 @@ Pontos de atenção:
 - **`Encryption:Key`** precisa ser idêntica na API e no Worker (descriptografa as API keys do Banco MCP).
 - **Frontend Web:** `NEXT_PUBLIC_API_URL` (veja `src/Frontends/MoneyManager.Web/.env.example`).
 - **E-mail (API Operacional):** o cadastro, a troca de e-mail e o reenvio gravam a confirmação na fila (`email_outbox`) com o link `{Email:WebBaseUrl}/confirm-email?token=…` (`http://localhost:3000` no `appsettings.json` da API). Para testar a confirmação sem o Web, leia o link no campo `placeholders.link` do item ainda pendente (o Worker apaga esse campo ao enviar) e chame `POST /api/auth/confirm-email` com o token. O pedido de recuperação de senha grava da mesma forma o link `{Email:WebBaseUrl}/reset-password?token=…` (item `PasswordReset`), usado em `POST /api/auth/reset-password`.
-- **E-mail (Worker):** localmente o envio usa o provedor `Log` (seção `Email` do `appsettings*.json` do Worker): nenhum e-mail sai e o log do Worker mostra só o tipo, o ID do item da fila (`email_outbox`) e o ID do usuário. Para testar o envio real, use `Email__Provider=Resend` e `Email__ResendApiKey=<chave>` como variáveis de ambiente do Worker (a chave nunca vai para o `appsettings`); com `Resend` e sem chave o Worker não sobe. O processamento da fila tem opções na seção `EmailOutbox` (intervalo, tentativas, item preso e itens por ciclo).
+- **E-mail (Worker):** localmente o envio usa o provedor `Log` (seção `Email` do `appsettings*.json` do Worker): nenhum e-mail sai e o log do Worker mostra só o tipo, o ID do item da fila (`email_outbox`) e o ID do usuário. Para testar o envio real, use `Email__Provider=Resend` e `Email__ResendApiKey=<chave>` como variáveis de ambiente do Worker (a chave nunca vai para o `appsettings`); com `Resend` e sem chave o Worker não sobe. O processamento da fila tem opções na seção `EmailOutbox` (intervalo, tentativas, item preso e itens por ciclo). `Email:ApiBaseUrl` (padrão `http://localhost:5000`) é a URL da API Operacional usada no cabeçalho `List-Unsubscribe` dos lembretes de ausência; com o provedor `Log`, o log do Worker mostra só os nomes dos cabeçalhos do item, nunca os valores (que têm o token).
+- **Avisos de ausência (Worker):** o `InactivityNoticeWorker` roda uma vez por dia (seção `InactivityNoticeSchedule`: 10h de Brasília, lembrete aos 45 dias, aviso final aos 60, até 50 e-mails por execução). Para testar sem esperar, ajuste `lastAccessAt` em `user_presences` no MongoDB local e use **Executar agora** na tela de jobs do Backoffice (`run-now`); o resultado aparece no histórico do job (processo `InactivityNotices`) e em `user_inactivity_notices`. O job percorre todos os usuários do banco: para não gerar avisos para as contas do `MoneyManagerDev`, rode os serviços com `MongoDB__DatabaseName=<banco descartável>`. Para ler o link de desativação antes do envio, pause o `EmailOutboxWorker` no Backoffice: o link fica em `placeholders.linkdescadastro` do item pendente.
 
 > **⚠️ IMPORTANTE:** nunca use os placeholders em produção — defina segredos reais via variáveis de ambiente.
 
@@ -230,6 +231,20 @@ e-mail, trocá-lo (novo prazo) ou redefinir a senha libera na próxima requisiç
 localmente, suba a API com `EmailConfirmation__EnforceAfterDeadline=true` e vença o prazo no banco:
 `db.users.updateOne({ email: "..." }, { $set: { emailConfirmationDeadline: new Date(Date.now() - 60000) } })`
 (antes da primeira requisição do usuário, ou espere 1 minuto: a situação fica em cache por 60 s).
+
+### Configurações
+
+- `GET /api/settings` - Configurações do usuário (cria as padrão se não existirem), com `inactivityRemindersDisabledAt` (vazio = lembretes de ausência ativos)
+- `PUT /api/settings` - Salva moeda, formato de data, dia de fechamento, orçamento padrão, tema e cor; não altera a preferência de lembretes
+- `PUT /api/settings/inactivity-reminders` - Ativa ou desativa os lembretes de ausência por e-mail (`{ "enabled": false }`). Responde `{ enabled, disabledAt }`; desativar de novo mantém a data original; `400` sem `enabled`
+
+### Preferências de e-mail (sem login)
+
+Rotas anônimas usadas pelo link do lembrete de ausência (token da finalidade `InactivityReminderOptOut`, válido por 90 dias e reutilizável), com o rate limit `email-preferences` (20 por minuto por IP):
+
+- `POST /api/email-preferences/inactivity-reminders/opt-out` - Desativa os lembretes pelo `{ token }` do link (chamado pela página do Web). `200` com `{ enabled: false, disabledAt }`, também ao repetir (a data original é mantida); `400` com `code` `token_invalid` (desconhecido, de outra finalidade ou de conta excluída) ou `token_expired`
+- `POST /api/email-preferences/inactivity-reminders/one-click?token=…` - Cancelamento em um clique (RFC 8058, cabeçalho `List-Unsubscribe-Post`): sempre `200` sem corpo, sem revelar se o token vale; só desativa com token válido
+- `GET /api/email-preferences/inactivity-reminders/one-click?token=…` - Redireciona para a página do Web `{Email:WebBaseUrl}/email-preferences/opt-out?token=…`, sem alterar nada (clientes de e-mail que abrem o endereço do cabeçalho no navegador)
 
 ### Categorias, Contas e Transações
 
@@ -287,7 +302,7 @@ localmente, suba a API com `EmailConfirmation__EnforceAfterDeadline=true` e ven�
 
 ### Backoffice — Uso dos usuários (API de Backoffice, porta 5243)
 
-- `GET /api/admin/user-activity?range&search&page&pageSize` - Uso dos usuários não excluídos, paginado no servidor (qualquer papel): nome, e-mail, cadastro, plano, contadores de login e de dias com acesso, último login, último acesso, plataforma e dias sem acesso. `range` `all` (padrão), `last30`, `30to45`, `45to60`, `over60` ou `noRecord`; `search` por parte do nome ou do e-mail (até 100 caracteres); `pageSize` de 1 a 100. Ordem: mais tempo sem acesso primeiro, sem registro no fim. Traz `summary` (total, acessos em 7 e 30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro; considera a busca, não a faixa) e `noRecordSince` (data do registro de presença mais antigo). `400` para faixa, página ou tamanho inválidos
+- `GET /api/admin/user-activity?range&search&page&pageSize` - Uso dos usuários não excluídos, paginado no servidor (qualquer papel): nome, e-mail, cadastro, plano, contadores de login e de dias com acesso, último login, último acesso, plataforma e dias sem acesso, mais os avisos de ausência do ciclo atual (`reminderSentAt`, `finalNoticeSentAt`, `deletionEligibleAt`) e `inactivityRemindersDisabledAt`. `range` `all` (padrão), `last30`, `30to45`, `45to60`, `over60`, `noRecord` ou `finalNoticeSent` (aviso final de ausência do ciclo atual enviado, pela data a partir da qual a conta pode ser excluída); `search` por parte do nome ou do e-mail (até 100 caracteres); `pageSize` de 1 a 100. Ordem: mais tempo sem acesso primeiro, sem registro no fim (em `finalNoticeSent`, exclusão possível mais cedo primeiro). Traz `summary` (total, acessos em 7 e 30 dias, mais de 45 e mais de 60 dias sem acesso, sem registro; considera a busca, não a faixa) e `noRecordSince` (data do registro de presença mais antigo). `400` para faixa, página ou tamanho inválidos
 
 ### Backoffice — Templates de e-mail (API de Backoffice, porta 5243)
 
@@ -296,7 +311,7 @@ O `{type}` é o nome do tipo: `EmailConfirmation`, `PasswordReset`, `PasswordCha
 - `GET /api/admin/email-templates` - Um item por tipo: nome, assunto, se é o padrão, última alteração e placeholders permitidos e obrigatórios (qualquer papel)
 - `GET /api/admin/email-templates/{type}` - Os mesmos dados mais o corpo em Markdown (qualquer papel)
 - `POST /api/admin/email-templates/{type}/preview` - Monta o e-mail com o `subject` e o `markdown` enviados, sem gravar, e os dados de exemplo: assunto, HTML completo (com cabeçalho e rodapé) e texto (qualquer papel; `400` como no `PUT`)
-- `PUT /api/admin/email-templates/{type}` - Grava `{ "subject": "...", "markdown": "..." }`; o próximo e-mail do tipo enviado pelo Worker já usa o texto novo (somente Admin, com auditoria). `400` para assunto ou corpo vazios ou longos demais, placeholder desconhecido ou incompleto, ou obrigatório (`{{link}}` na confirmação e na recuperação) ausente do corpo
+- `PUT /api/admin/email-templates/{type}` - Grava `{ "subject": "...", "markdown": "..." }`; o próximo e-mail do tipo enviado pelo Worker já usa o texto novo (somente Admin, com auditoria). `400` para assunto ou corpo vazios ou longos demais, placeholder desconhecido ou incompleto, ou obrigatório (`{{link}}` na confirmação e na recuperação, `{{linkDescadastro}}` no lembrete de ausência e `{{dataExclusao}}` no aviso final de inatividade; o nome não diferencia maiúsculas) ausente do corpo
 - `POST /api/admin/email-templates/{type}/send-test` - Grava na fila um e-mail do tipo, com o template gravado e os dados de exemplo, para `{ "toEmail": "..." }` (somente Admin, com auditoria e endereço mascarado; `400` para endereço inválido ou mais de um). Com o provedor `Log`, o Worker só registra o envio no log
 
 ### Backoffice — Assistente (API de Backoffice, porta 5243)

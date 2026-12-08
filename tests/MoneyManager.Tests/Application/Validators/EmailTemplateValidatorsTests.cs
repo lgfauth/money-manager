@@ -109,6 +109,45 @@ public class EmailTemplateUpdateValidatorTests
         Assert.Equal("O conteúdo precisa ter o placeholder {{link}}.", error.ErrorMessage);
     }
 
+    [Theory]
+    [InlineData(EmailType.InactivityReminder, "Olá, {{nome}}! Faz {{diasSemAcesso}} dias. [Entrar]({{link}})", "{{linkDescadastro}}")]
+    [InlineData(EmailType.InactivityFinalNotice, "Olá, {{nome}}! Faz {{diasSemAcesso}} dias. [Entrar]({{link}})", "{{dataExclusao}}")]
+    public void Validate_InactivityEmailWithoutItsRequiredPlaceholder_ShouldFail(EmailType type, string markdown, string expected)
+    {
+        // Act
+        var result = _validator.Validate(Request(type, "Sentimos sua falta", markdown));
+
+        // Assert
+        var error = Assert.Single(result.Errors);
+        Assert.Equal($"O conteúdo precisa ter o placeholder {expected}.", error.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(EmailType.InactivityReminder, "[Desativar]({{linkDescadastro}})")]
+    [InlineData(EmailType.InactivityReminder, "[Desativar]({{linkdescadastro}})")]
+    [InlineData(EmailType.InactivityReminder, "[Desativar]({{ LINKDESCADASTRO }})")]
+    [InlineData(EmailType.InactivityFinalNotice, "A partir de {{dataExclusao}}.")]
+    [InlineData(EmailType.InactivityFinalNotice, "A partir de {{dataexclusao}}.")]
+    public void Validate_InactivityEmailWithRequiredPlaceholderInAnyCase_ShouldPass(EmailType type, string markdown)
+    {
+        // Act
+        var result = _validator.Validate(Request(type, "Assunto", markdown));
+
+        // Assert
+        Assert.True(result.IsValid, string.Join(" | ", result.Errors.Select(e => e.ErrorMessage)));
+    }
+
+    [Fact]
+    public void Validate_FinalNoticeWithUnsubscribeLink_ShouldFail()
+    {
+        // Act — o aviso final não tem opção de desativação
+        var result = _validator.Validate(Request(
+            EmailType.InactivityFinalNotice, "Assunto", "A partir de {{dataExclusao}}. [Desativar]({{linkDescadastro}})"));
+
+        // Assert
+        Assert.Contains(result.Errors, e => e.ErrorMessage.Contains("{{linkDescadastro}} não pode ser usado"));
+    }
+
     [Fact]
     public void Validate_WithRequiredPlaceholderOnlyInSubject_ShouldFail()
     {
