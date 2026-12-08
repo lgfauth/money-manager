@@ -253,6 +253,7 @@ Rotas anônimas usadas pelo link do lembrete de ausência (token da finalidade `
 - `POST /api/categories/defaults` (cria as categorias padrão que faltam)
 - `POST|GET /api/accounts`, `GET|PUT|DELETE /api/accounts/{id}`
 - `POST|GET /api/transactions`, `GET|PUT|DELETE /api/transactions/{id}`
+- Data de transações (`/api/transactions`) e compras de cartão (`/api/credit-card-transactions`): no cadastro, de hoje até 30 dias atrás. Na edição (`PUT`), a janela só vale quando a data muda: mantida a data gravada, o lançamento pode ser editado (descrição, conta, categoria, observações etc.) mesmo fora dela. O controller lê a data original e a passa ao validator por `OriginalDateValidationContext`; lançamento inexistente responde `404` antes da validação
 
 ### Orçamentos
 

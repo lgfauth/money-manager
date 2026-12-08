@@ -71,22 +71,36 @@ export function minAllowedDateString(): string {
   return localDateString(d);
 }
 
-export const transactionSchema = z.object({
-  description: z.string().min(1, "Descrição obrigatória"),
-  amount: z.number().positive("Valor deve ser positivo"),
-  date: z
+// Janela de datas aceita no cadastro (hoje até 30 dias atrás). Na edição, `originalDate` é a data
+// já gravada ("yyyy-MM-dd"): mantida sem alteração, é aceita mesmo fora da janela, para permitir
+// recategorizar ou corrigir lançamentos antigos sem mexer na data.
+function transactionDateField(originalDate?: string) {
+  return z
     .string()
     .min(1, "Data obrigatória")
-    .refine((val) => val <= todayString(), "A data não pode ser futura")
     .refine(
-      (val) => val >= minAllowedDateString(),
+      (val) => val === originalDate || val <= todayString(),
+      "A data não pode ser futura"
+    )
+    .refine(
+      (val) => val === originalDate || val >= minAllowedDateString(),
       "A data não pode ser anterior a 30 dias"
-    ),
-  type: z.nativeEnum(TransactionType),
-  accountId: z.string().min(1, "Conta obrigatória"),
-  categoryId: z.string().min(1, "Categoria obrigatória"),
-  notes: z.string().optional(),
-});
+    );
+}
+
+export function createTransactionSchema(originalDate?: string) {
+  return z.object({
+    description: z.string().min(1, "Descrição obrigatória"),
+    amount: z.number().positive("Valor deve ser positivo"),
+    date: transactionDateField(originalDate),
+    type: z.nativeEnum(TransactionType),
+    accountId: z.string().min(1, "Conta obrigatória"),
+    categoryId: z.string().min(1, "Categoria obrigatória"),
+    notes: z.string().optional(),
+  });
+}
+
+export const transactionSchema = createTransactionSchema();
 
 export const changePasswordSchema = z
   .object({
@@ -135,14 +149,7 @@ export const creditCardTransactionSchema = z.object({
   creditCardId: z.string().min(1, "Cartão obrigatório"),
   description: z.string().min(1, "Descrição obrigatória"),
   categoryId: z.string().optional(),
-  purchaseDate: z
-    .string()
-    .min(1, "Data obrigatória")
-    .refine((val) => val <= todayString(), "A data não pode ser futura")
-    .refine(
-      (val) => val >= minAllowedDateString(),
-      "A data não pode ser anterior a 30 dias"
-    ),
+  purchaseDate: transactionDateField(),
   totalAmount: z.number().positive("Valor deve ser maior que zero"),
   totalInstallments: z
     .number()
@@ -159,19 +166,16 @@ export const payCreditCardInvoiceSchema = z.object({
   paidAt: z.string().min(1, "Data obrigatória"),
 });
 
-export const updateCreditCardTransactionSchema = z.object({
-  description: z.string().min(1, "Descrição obrigatória"),
-  categoryId: z.string().optional(),
-  purchaseDate: z
-    .string()
-    .min(1, "Data obrigatória")
-    .refine((val) => val <= todayString(), "A data não pode ser futura")
-    .refine(
-      (val) => val >= minAllowedDateString(),
-      "A data não pode ser anterior a 30 dias"
-    ),
-  totalAmount: z.number().positive("Valor deve ser maior que zero"),
-});
+export function createUpdateCreditCardTransactionSchema(originalPurchaseDate?: string) {
+  return z.object({
+    description: z.string().min(1, "Descrição obrigatória"),
+    categoryId: z.string().optional(),
+    purchaseDate: transactionDateField(originalPurchaseDate),
+    totalAmount: z.number().positive("Valor deve ser maior que zero"),
+  });
+}
+
+export const updateCreditCardTransactionSchema = createUpdateCreditCardTransactionSchema();
 
 export const recurringSchema = z.object({
   description: z.string().min(1, "Descrição obrigatória"),

@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { format, subDays } from "date-fns";
+import { format } from "date-fns";
 
-import { transactionSchema, type TransactionFormData } from "@/lib/validators";
+import {
+  createTransactionSchema,
+  minAllowedDateString,
+  todayString,
+  type TransactionFormData,
+} from "@/lib/validators";
 import {
   TransactionType,
   type TransactionResponseDto,
@@ -46,6 +51,18 @@ const typeOptions = [
   { value: TransactionType.Income, label: "Receita", color: "text-income" },
 ];
 
+// Limite do seletor nativo ampliado para incluir a data original, senão o navegador bloqueia o
+// envio antes da validação do formulário.
+function dateInputBound(
+  bound: string,
+  originalDate: string | undefined,
+  kind: "min" | "max"
+): string {
+  if (!originalDate) return bound;
+  if (kind === "min") return originalDate < bound ? originalDate : bound;
+  return originalDate > bound ? originalDate : bound;
+}
+
 export function BankTransactionFormBody({
   open,
   editingTransaction,
@@ -61,6 +78,15 @@ export function BankTransactionFormBody({
   const isEditing = !!editingTransaction;
   const saveAndAddRef = useRef(false);
 
+  // Na edição, a data já gravada continua válida mesmo fora da janela de 30 dias
+  const originalDate = editingTransaction
+    ? toDateInputValue(editingTransaction.date)
+    : undefined;
+  const schema = useMemo(
+    () => createTransactionSchema(originalDate),
+    [originalDate]
+  );
+
   const {
     register,
     handleSubmit,
@@ -69,7 +95,7 @@ export function BankTransactionFormBody({
     reset,
     formState: { errors, submitCount },
   } = useForm<TransactionFormData>({
-    resolver: zodResolver(transactionSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       description: "",
       amount: 0,
@@ -221,8 +247,8 @@ export function BankTransactionFormBody({
         <Input
           id="date"
           type="date"
-          min={format(subDays(new Date(), 30), "yyyy-MM-dd")}
-          max={format(new Date(), "yyyy-MM-dd")}
+          min={dateInputBound(minAllowedDateString(), originalDate, "min")}
+          max={dateInputBound(todayString(), originalDate, "max")}
           {...register("date")}
         />
         {errors.date && (

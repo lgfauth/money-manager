@@ -27,11 +27,12 @@ public class CreateTransactionValidator : AbstractValidator<CreateTransactionReq
             .WithName("Source")
             .WithMessage("Campos de importação de extrato não são aceitos neste cadastro");
 
+        // Na edição (OriginalDateValidationContext), a data original mantida dispensa a janela
         RuleFor(x => x.Date)
             .NotEmpty().WithMessage("Date is required")
-            .Must(d => d.Date <= DateTime.UtcNow.Date)
+            .Must((_, d, context) => OriginalDateValidationContext.IsUnchanged(context, d) || d.Date <= DateTime.UtcNow.Date)
             .WithMessage("A data não pode ser futura")
-            .Must(d => d.Date >= DateTime.UtcNow.Date.AddDays(-30))
+            .Must((_, d, context) => OriginalDateValidationContext.IsUnchanged(context, d) || d.Date >= DateTime.UtcNow.Date.AddDays(-30))
             .WithMessage("A data não pode ser anterior a 30 dias");
     }
 }

@@ -25,6 +25,9 @@ Os lembretes de ausência trazem um link para desativá-los: basta abri-lo, mesm
 
 ## 🐛 Correções e melhorias
 
+### ✏️ Editar transações antigas sem mexer na data
+Ao editar uma transação ou compra no cartão com mais de 30 dias, o formulário não deixava salvar por causa da data. Agora, se a data não for alterada, você pode mudar a categoria, a descrição, a conta e as observações normalmente. O limite de 30 dias continua valendo apenas quando você troca a data.
+
 ### 🔐 Sessão renovada automaticamente enquanto você usa
 Você não é mais levado de volta à tela de login no meio do uso: enquanto está no MoneyManager, a sessão é renovada sozinha, sem perder o que estava fazendo, inclusive no envio de faturas e extratos e nas perguntas ao assistente. Ao abrir o MoneyManager em outra aba ou voltar depois de um tempo, você continua conectado por até 7 dias desde o último uso. Depois de clicar em **Sair**, a sessão é encerrada de vez e é preciso entrar de novo.
 

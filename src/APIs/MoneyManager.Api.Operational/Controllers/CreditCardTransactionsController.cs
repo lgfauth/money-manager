@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Validators;
 using MoneyManager.Presentation.Extensions;
 
 namespace MoneyManager.Presentation.Controllers;
@@ -76,7 +77,19 @@ public class CreditCardTransactionsController : ControllerBase
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateCreditCardTransactionRequestDto request)
     {
-        var validation = await _updateValidator.ValidateAsync(request);
+        // A data da compra gravada entra na validação: mantida, a edição vale mesmo fora da janela de 30 dias
+        DateTime originalPurchaseDate;
+        try
+        {
+            originalPurchaseDate = (await _service.GetByIdAsync(HttpContext.GetUserId(), id)).PurchaseDate;
+        }
+        catch (KeyNotFoundException)
+        {
+            return this.ApiNotFound();
+        }
+
+        var validation = await _updateValidator.ValidateAsync(
+            OriginalDateValidationContext.Create(request, originalPurchaseDate));
         if (!validation.IsValid)
             return this.ApiValidationError(validation.Errors);
 

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import {
-  updateCreditCardTransactionSchema,
+  createUpdateCreditCardTransactionSchema,
   type UpdateCreditCardTransactionFormData,
 } from "@/lib/validators";
 import { useUpdateCreditCardTransaction } from "@/hooks/use-credit-cards";
@@ -51,6 +51,15 @@ export function CreditCardTransactionEditDialog({
 
   const expenseCategories = categories?.filter((c) => c.type === "Expense");
 
+  // A data da compra já gravada continua válida mesmo fora da janela de 30 dias
+  const originalPurchaseDate = transaction
+    ? toDateInputValue(transaction.purchaseDate)
+    : undefined;
+  const schema = useMemo(
+    () => createUpdateCreditCardTransactionSchema(originalPurchaseDate),
+    [originalPurchaseDate]
+  );
+
   const {
     register,
     handleSubmit,
@@ -59,7 +68,7 @@ export function CreditCardTransactionEditDialog({
     reset,
     formState: { errors, submitCount },
   } = useForm<UpdateCreditCardTransactionFormData>({
-    resolver: zodResolver(updateCreditCardTransactionSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       description: "",
       categoryId: "",

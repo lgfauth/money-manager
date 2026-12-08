@@ -12,6 +12,12 @@ public interface ICreditCardTransactionService
     Task<IEnumerable<CreditCardTransactionResponseDto>> CreateAsync(string userId, CreateCreditCardTransactionRequestDto request);
     Task<IEnumerable<CreditCardTransactionResponseDto>> GetAllAsync(string userId);
     Task<IEnumerable<CreditCardTransactionResponseDto>> GetByCardAsync(string userId, string creditCardId);
+
+    /// <summary>
+    /// Uma parcela da compra pelo id. Inexistente, excluída ou de outro usuário:
+    /// <see cref="KeyNotFoundException"/>.
+    /// </summary>
+    Task<CreditCardTransactionResponseDto> GetByIdAsync(string userId, string id);
     Task<IEnumerable<CreditCardTransactionResponseDto>> UpdateAsync(string userId, string id, UpdateCreditCardTransactionRequestDto request);
 
     /// <summary>
@@ -223,6 +229,15 @@ public class CreditCardTransactionService : ICreditCardTransactionService
 
         var transactions = (await _unitOfWork.CreditCardTransactions.GetByCardAsync(userId, creditCardId)).ToList();
         return await BuildDtosAsync(userId, transactions);
+    }
+
+    public async Task<CreditCardTransactionResponseDto> GetByIdAsync(string userId, string id)
+    {
+        var transaction = await _unitOfWork.CreditCardTransactions.GetByIdAsync(id);
+        if (transaction == null || transaction.UserId != userId || transaction.IsDeleted)
+            throw new KeyNotFoundException("Transaction not found");
+
+        return (await BuildDtosAsync(userId, [transaction])).Single();
     }
 
     public async Task UpdateCategoryAsync(string userId, string id, string categoryId)

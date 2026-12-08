@@ -607,4 +607,50 @@ public class CreditCardTransactionServiceTests
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.DeleteAsync(UserId, "tx1"));
     }
+
+    [Fact]
+    public async Task GetByIdAsync_OwnTransaction_ShouldReturnDtoWithPurchaseDate()
+    {
+        // Arrange
+        var card = MakeCard();
+        var purchaseDate = DateTime.UtcNow.Date.AddDays(-60);
+        _ccTransactionRepo.GetByIdAsync("tx1").Returns(new CreditCardTransaction
+        {
+            Id = "tx1",
+            UserId = UserId,
+            CreditCardId = card.Id,
+            InvoiceId = "inv1",
+            PurchaseDate = purchaseDate
+        });
+        _cardRepo.GetByUserAsync(UserId).Returns(new List<CreditCard> { card });
+
+        // Act
+        var result = await _service.GetByIdAsync(UserId, "tx1");
+
+        // Assert
+        Assert.Equal("tx1", result.Id);
+        Assert.Equal(purchaseDate, result.PurchaseDate);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_OtherUsersTransaction_ShouldThrowKeyNotFound()
+    {
+        // Arrange
+        _ccTransactionRepo.GetByIdAsync("tx1")
+            .Returns(new CreditCardTransaction { Id = "tx1", UserId = "other-user", InvoiceId = "inv1" });
+
+        // Act & Assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.GetByIdAsync(UserId, "tx1"));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_DeletedTransaction_ShouldThrowKeyNotFound()
+    {
+        // Arrange
+        _ccTransactionRepo.GetByIdAsync("tx1")
+            .Returns(new CreditCardTransaction { Id = "tx1", UserId = UserId, InvoiceId = "inv1", IsDeleted = true });
+
+        // Act & Assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.GetByIdAsync(UserId, "tx1"));
+    }
 }

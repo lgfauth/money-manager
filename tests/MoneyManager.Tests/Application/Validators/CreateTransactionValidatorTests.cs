@@ -58,4 +58,78 @@ public class CreateTransactionValidatorTests
         // Assert
         Assert.Contains(result.Errors, e => e.ErrorMessage == "Campos de importação de extrato não são aceitos neste cadastro");
     }
+
+    [Fact]
+    public async Task Validate_DateOlderThan30Days_ShouldFail()
+    {
+        // Arrange
+        var request = Request();
+        request.Date = DateTime.UtcNow.Date.AddDays(-45);
+
+        // Act
+        var result = await _validator.ValidateAsync(request);
+
+        // Assert
+        Assert.Contains(result.Errors, e => e.ErrorMessage == "A data não pode ser anterior a 30 dias");
+    }
+
+    [Fact]
+    public async Task Validate_EditKeepingOriginalDateOlderThan30Days_ShouldPass()
+    {
+        // Arrange
+        var original = DateTime.UtcNow.Date.AddDays(-45);
+        var request = Request();
+        request.Date = original;
+
+        // Act
+        var result = await _validator.ValidateAsync(OriginalDateValidationContext.Create(request, original));
+
+        // Assert
+        Assert.True(result.IsValid);
+    }
+
+    [Fact]
+    public async Task Validate_EditKeepingOriginalFutureDate_ShouldPass()
+    {
+        // Arrange
+        var original = DateTime.UtcNow.Date.AddDays(10);
+        var request = Request();
+        request.Date = original;
+
+        // Act
+        var result = await _validator.ValidateAsync(OriginalDateValidationContext.Create(request, original));
+
+        // Assert
+        Assert.True(result.IsValid);
+    }
+
+    [Fact]
+    public async Task Validate_EditChangingDateToOlderThan30Days_ShouldFail()
+    {
+        // Arrange
+        var original = DateTime.UtcNow.Date.AddDays(-45);
+        var request = Request();
+        request.Date = original.AddDays(-1);
+
+        // Act
+        var result = await _validator.ValidateAsync(OriginalDateValidationContext.Create(request, original));
+
+        // Assert
+        Assert.Contains(result.Errors, e => e.ErrorMessage == "A data não pode ser anterior a 30 dias");
+    }
+
+    [Fact]
+    public async Task Validate_EditChangingDateToFuture_ShouldFail()
+    {
+        // Arrange
+        var request = Request();
+        request.Date = DateTime.UtcNow.Date.AddDays(1);
+
+        // Act
+        var result = await _validator.ValidateAsync(
+            OriginalDateValidationContext.Create(request, DateTime.UtcNow.Date.AddDays(-5)));
+
+        // Assert
+        Assert.Contains(result.Errors, e => e.ErrorMessage == "A data não pode ser futura");
+    }
 }

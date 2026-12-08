@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
+using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Enums;
 using FluentValidation;
 using MoneyManager.Presentation.Extensions;
@@ -126,7 +127,21 @@ public class TransactionsController : ControllerBase
         _logger.LogInformation("Updating transaction {TransactionId} for user {UserId}",
             id, userId);
 
-        var validation = await _validator.ValidateAsync(request);
+        // A data gravada entra na validação: mantida, a edição vale mesmo fora da janela de 30 dias
+        DateTime originalDate;
+        try
+        {
+            originalDate = (await _transactionService.GetByIdAsync(userId, id)).Date;
+        }
+        catch (KeyNotFoundException)
+        {
+            _logger.LogWarning("Transaction {TransactionId} not found for user {UserId}",
+                id, userId);
+            return this.ApiNotFound();
+        }
+
+        var validation = await _validator.ValidateAsync(
+            OriginalDateValidationContext.Create(request, originalDate));
         if (!validation.IsValid)
             return this.ApiValidationError(validation.Errors);
 
