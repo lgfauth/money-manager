@@ -526,3 +526,84 @@ a {
   border-radius: 10px;
   background: #ffffff;
 }
+
+/* Uso dos usuários: exclusão por inatividade (especificação 015) */
+.status-pill.neutral {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.deletion-cell {
+  min-width: 180px;
+}
+
+.deletion-cell .btn-small {
+  margin-top: 6px;
+}
+
+/* Nome fixo ao rolar a tabela na horizontal, para não perder de quem é a linha */
+.user-activity-table th:first-child,
+.user-activity-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: 1px 0 0 var(--border);
+}
+
+.user-activity-table .row-no-record td:first-child {
+  background: #f8fafc;
+}
+
+.audit-table .numeric {
+  text-align: right;
+}
+
+.modal.modal-wide {
+  max-width: 640px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+@media (max-width: 600px) {
+  .modal-overlay {
+    padding: 12px;
+  }
+
+  .modal.modal-wide {
+    max-height: calc(100vh - 24px);
+  }
+
+  .detail-grid {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .user-activity-table th,
+  .user-activity-table td {
+    padding: 8px;
+  }
+
+  .user-activity-table td:first-child {
+    max-width: 140px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.deletion-request + .status-pill {
+  margin-top: 6px;
+}
+
+.notice-success {
+  margin: 0;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #166534;
+  padding: 10px 14px;
+}

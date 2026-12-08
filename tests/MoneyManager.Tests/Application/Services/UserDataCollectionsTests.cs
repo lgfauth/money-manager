@@ -72,6 +72,16 @@ public class UserDataCollectionsTests
     }
 
     [Fact]
+    public void Exceptions_ShouldKeepOnlyTheInactiveAccountDeletionRequests()
+    {
+        // Act
+        var exemptedTypes = UserDataCollections.Exceptions.Select(e => e.EntityType).ToList();
+
+        // Assert — o pedido é o registro do resultado da exclusão e sobrevive a ela
+        Assert.Equal([typeof(InactiveAccountDeletionRequest)], exemptedTypes);
+    }
+
+    [Fact]
     public void CollectionNames_ShouldMatchTheCollectionsUsedByUnitOfWork()
     {
         // Arrange — MongoClient não abre conexão ao ser criado; só lemos o nome das coleções

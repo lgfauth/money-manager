@@ -196,13 +196,37 @@ public class UserPresenceRepositoryTests
 
         // Fora do ciclo atual, os campos não existem (nem como nulo)
         var fields = stages[7]["$set"].AsBsonDocument;
-        Assert.Equal(new[] { "reminderSentAt", "finalNoticeSentAt", "deletionEligibleAt" }, fields.Names);
-        foreach (var name in fields.Names)
+        Assert.Equal(
+            new[] { "reminderSentAt", "finalNoticeSentAt", "deletionEligibleAt", "noticeFromPreviousCycle" },
+            fields.Names);
+        foreach (var name in new[] { "reminderSentAt", "finalNoticeSentAt", "deletionEligibleAt" })
         {
             Assert.Equal(
                 new BsonDocument("$cond", new BsonArray { "$noticeInCurrentCycle", $"$notice.{name}", "$$REMOVE" }),
                 fields[name]);
         }
+    }
+
+    [Fact]
+    public void BuildUserActivityBaseStages_ShouldFlagNoticeFromPreviousCycleWithoutReturningItsDates()
+    {
+        // Act
+        var stages = UserPresenceRepository.BuildUserActivityBaseStages(null);
+
+        // Assert — controle existente, fora do ciclo atual e com lembrete ou aviso final: a pessoa
+        // voltou a acessar depois do aviso (especificação 015)
+        Assert.Equal(
+            BsonDocument.Parse(@"{ $and: [
+                { $eq: [{ $type: '$notice.cycleAccessAt' }, 'date'] },
+                { $not: ['$noticeInCurrentCycle'] },
+                { $or: [
+                    { $eq: [{ $type: '$notice.reminderSentAt' }, 'date'] },
+                    { $eq: [{ $type: '$notice.finalNoticeSentAt' }, 'date'] } ] } ] }"),
+            stages[7]["$set"]["noticeFromPreviousCycle"]);
+
+        // O controle inteiro continua removido do resultado
+        Assert.Contains("notice", stages[8]["$unset"].AsBsonArray.Select(v => v.AsString));
+        Assert.DoesNotContain("noticeFromPreviousCycle", stages[8]["$unset"].AsBsonArray.Select(v => v.AsString));
     }
 
     [Fact]
@@ -316,6 +340,44 @@ public class UserPresenceRepositoryTests
         Assert.Equal(CountWhen(hasPresence, new BsonDocument("$lt", new BsonArray { "$presence.lastAccessAt", limits.Over60DaysBeforeUtc })), group["over60Days"]);
         Assert.Equal(BsonDocument.Parse("{ $sum: { $cond: ['$withoutPresence', 1, 0] } }"), group["withoutPresence"]);
         Assert.Equal(new BsonDocument("$sum", 1), group["total"]);
+    }
+
+    [Fact]
+    public void BuildUserActivityFacetStage_ShouldJoinTheLatestDeletionRequestOnlyAfterThePageLimit()
+    {
+        // Act
+        var facet = UserPresenceRepository.BuildUserActivityFacetStage(
+            new UserActivityAdminFilter(), new UserActivitySummaryLimits(), skip: 0, limit: 20)["$facet"].AsBsonDocument;
+
+        // Assert — pedidos consultados só para os itens da página; total e resumo sem o $lookup
+        var items = facet["items"].AsBsonArray.Select(v => v.AsBsonDocument).ToList();
+        var limitIndex = items.FindIndex(stage => stage.Contains("$limit"));
+        var lookupIndex = items.FindIndex(stage => stage.Contains("$lookup"));
+        Assert.True(lookupIndex > limitIndex);
+        Assert.Equal(UserPresenceRepository.BuildLatestDeletionRequestStages(), items.Skip(limitIndex + 1).ToList());
+        Assert.DoesNotContain("inactive_account_deletion_requests", facet["total"].ToJson());
+        Assert.DoesNotContain("inactive_account_deletion_requests", facet["summary"].ToJson());
+    }
+
+    [Fact]
+    public void BuildLatestDeletionRequestStages_ShouldTakeTheMostRecentRequestWithoutReasonOrAdmin()
+    {
+        // Act
+        var stages = UserPresenceRepository.BuildLatestDeletionRequestStages();
+
+        // Assert
+        var lookup = stages[0]["$lookup"].AsBsonDocument;
+        Assert.Equal("inactive_account_deletion_requests", lookup["from"].AsString);
+        Assert.Equal(BsonDocument.Parse("{ userId: { $toString: '$_id' } }"), lookup["let"].AsBsonDocument);
+        var pipeline = lookup["pipeline"].AsBsonArray;
+        Assert.Equal(BsonDocument.Parse("{ $match: { $expr: { $eq: ['$userId', '$$userId'] } } }"), pipeline[0]);
+        Assert.Equal(BsonDocument.Parse("{ $sort: { requestedAt: -1 } }"), pipeline[1]);
+        Assert.Equal(BsonDocument.Parse("{ $limit: 1 }"), pipeline[2]);
+        Assert.Equal(
+            BsonDocument.Parse("{ $project: { _id: 0, status: 1, requestedAt: 1, finishedAt: 1, cancelReason: 1, errorType: 1 } }"),
+            pipeline[3]);
+        Assert.Equal(BsonDocument.Parse("{ $set: { deletionRequest: { $arrayElemAt: ['$deletionRequests', 0] } } }"), stages[1]);
+        Assert.Equal(BsonDocument.Parse("{ $unset: 'deletionRequests' }"), stages[2]);
     }
 
     [Fact]

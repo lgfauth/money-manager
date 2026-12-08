@@ -23,7 +23,9 @@ public interface IUserActivityAdminService
 /// antes de agora − 60d. Quem não tem presença só aparece em "sem registro" e em "todos".
 /// "Aviso final enviado" lista quem recebeu o aviso final de ausência do ciclo atual (especificação
 /// 014), de quem pode ser excluído primeiro para o último. As datas dos avisos de cada usuário só
-/// aparecem quando são do ciclo atual.
+/// aparecem quando são do ciclo atual. Cada item traz a situação para a exclusão por inatividade
+/// (especificação 015) pela <see cref="InactiveAccountDeletionPolicy"/>, a mesma regra do detalhe do
+/// usuário.
 /// </summary>
 public class UserActivityAdminService : IUserActivityAdminService
 {
@@ -111,6 +113,21 @@ public class UserActivityAdminService : IUserActivityAdminService
     public static int DaysWithoutAccess(DateTime lastAccessAtUtc, DateTime nowUtc)
         => Math.Max(0, (int)Math.Floor((nowUtc - lastAccessAtUtc).TotalDays));
 
+    /// <summary>
+    /// Situação da conta pela regra da exclusão de inativos. A listagem só tem usuários não
+    /// excluídos e as datas do aviso já filtradas pelo ciclo atual.
+    /// </summary>
+    public static InactiveAccountDeletionDecision EvaluateDeletion(
+        UserActivityAdminRecord record, Domain.Entities.Subscription? subscription, DateTime nowUtc)
+        => InactiveAccountDeletionPolicy.Evaluate(
+            new InactiveAccountDeletionFacts(
+                UserExists: true,
+                PremiumInForce: InactiveAccountDeletionPolicy.IsPremiumInForce(subscription),
+                NoticeFromPreviousCycle: record.NoticeFromPreviousCycle,
+                FinalNoticeSentAt: record.FinalNoticeSentAt,
+                DeletionEligibleAt: record.DeletionEligibleAt),
+            nowUtc);
+
     private static UserActivityItemResponseDto MapItem(
         UserActivityAdminRecord record, Domain.Entities.Subscription? subscription, DateTime nowUtc)
     {
@@ -136,6 +153,17 @@ public class UserActivityAdminService : IUserActivityAdminService
             FinalNoticeSentAt = record.FinalNoticeSentAt,
             DeletionEligibleAt = record.DeletionEligibleAt,
             InactivityRemindersDisabledAt = record.InactivityRemindersDisabledAt,
+            DeletionEligibility = EvaluateDeletion(record, subscription, nowUtc).Eligibility.ToString(),
+            DeletionRequestStatus = record.LatestDeletionRequest is { } request
+                ? new UserActivityDeletionRequestStatusResponseDto
+                {
+                    Status = request.Status.ToString(),
+                    RequestedAt = request.RequestedAt,
+                    FinishedAt = request.FinishedAt,
+                    CancelReason = request.CancelReason,
+                    ErrorType = request.ErrorType,
+                }
+                : null,
         };
     }
 }

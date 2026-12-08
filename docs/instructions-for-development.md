@@ -147,7 +147,8 @@ Regras estruturais:
   demais erros os dois vêm nulos.
 - **Soft Delete** — exclusões de dados do usuário marcam `IsDeleted = true`.
   Exceções intencionais com delete físico: o fluxo LGPD (`AccountDeletionService`,
-  que apaga todas as coleções de `UserDataCollections`), a limpeza de dados órfãos do
+  que apaga todas as coleções de `UserDataCollections`), a exclusão de contas inativas pelo admin
+  (executada pelo Worker com a variante administrativa do mesmo serviço), a limpeza de dados órfãos do
   Backoffice (`OrphanUserDataCleanupService`) e a desvinculação de conexão bancária (`BankConnectionService`), além dos
   arquivos temporários de importação de fatura (`CreditCardInvoiceImportFile`) e de
   extrato (`AccountStatementImportFile`), apagados ao fim do processamento e expirados por
@@ -573,12 +574,23 @@ Destaques:
   fluxo `admin_audit_actions` e `worker_process_logs`, que não são entidades do domínio, e
   `assistant_prompts` e `assistant_settings`, que são globais e não têm usuário.
   A contagem mostrada antes da exclusão (`GET /api/accountdeletion/data-count`) soma, com
-  `CountByUserIdAsync` (contagem no banco, sem carregar documentos), todas as coleções da lista.
+  `CountByUserIdAsync` (contagem no banco, sem carregar documentos), todas as coleções da lista;
+  a contagem por coleção fica em `UserDataCollections.CountPerCollectionAsync`.
+  O serviço também tem a variante administrativa `DeleteUserAccountAsAdminAsync(userId)`, que
+  exclui sem pedir a senha pelo mesmo núcleo (revogação no Banco MCP, registro da assinatura
+  externa, coleções na mesma ordem e usuário por último). Ela conta cada coleção logo antes de
+  apagá-la e devolve um `AccountDeletionResult` com a quantidade apagada por coleção e o total.
+  Diferente do método com senha, repassa a exceção original (sem trocar por mensagem genérica)
+  e não confere se a conta pode ser excluída: isso cabe a quem chama. Quem a usa é o
+  `InactiveAccountDeletionWorker` (exclusão de contas inativas, definição 015).
   Concluída a exclusão, o `AccountDeletionController` encerra a sessão como no logout: revoga o
   `jti` do token em uso no `ITokenBlacklistService` e remove os cookies `mm_access_token` e
   `mm_refresh_token`.
   O teste `UserDataCollectionsTests` falha quando uma entidade de `Domain/Entities` com `UserId`
-  não está na lista nem em `UserDataCollections.Exceptions` (com justificativa).
+  não está na lista nem em `UserDataCollections.Exceptions` (com justificativa). A única exceção é
+  `InactiveAccountDeletionRequest` (`inactive_account_deletion_requests`): o pedido de exclusão de
+  conta inativa guarda só o ID do usuário e é o registro do resultado da própria exclusão, por isso
+  não é apagado com a conta nem pela limpeza de órfãos.
 - **ExceptionHandlingMiddleware** — erros padronizados no formato `ApiErrorResponse`
   (montado por `ApiErrorResponseFactory`).
 - **EmailConfirmationEnforcementMiddleware** — depois de `UseAuthentication` e antes do rate
@@ -609,9 +621,10 @@ Destaques:
   `run-now`/`pause`/`resume` para os workers via MongoDB (`AdminJobsController`:
   `ScheduledTransactionWorker`, `CreditCardInvoiceWorker`, `BankSyncWorker`,
   `InvoiceImportWorker`, `StatementImportWorker`, `AssistantRetentionWorker`, `EmailOutboxWorker`,
-  `InactivityNoticeWorker`). A tela de jobs lista os jobs do catálogo
+  `InactivityNoticeWorker`, `InactiveAccountDeletionWorker`). A tela de jobs lista os jobs do catálogo
   `JobCatalog` do `AdminObservabilityController` (`ScheduledTransactionWorker`,
-  `CreditCardInvoiceWorker`, `AssistantRetentionWorker` e `InactivityNoticeWorker`).
+  `CreditCardInvoiceWorker`, `AssistantRetentionWorker`, `InactivityNoticeWorker` e
+  `InactiveAccountDeletionWorker`).
 - **Audit log** de todas as ações sensíveis de operadores.
 - **Limpeza de dados órfãos** (`AdminMaintenanceController` →
   `OrphanUserDataCleanupService`, na Application) — órfão é o documento de uma coleção de
@@ -645,6 +658,53 @@ Destaques:
   lista só quem tem o aviso final do ciclo atual, ordenado por `deletionEligibleAt` (quem pode ser
   excluído primeiro vem antes), e o total e a paginação respeitam a faixa. As outras faixas, a
   ordem delas e o resumo não mudam.
+  Exclusão de contas inativas (especificação 015): `GET /api/admin/user-activity/{userId}/deletion-info`
+  (política `AdminViewer`, somente leitura; `InactiveAccountDeletionAdminService`, na Application)
+  devolve a situação da conta pela `InactiveAccountDeletionPolicy`, a data a partir da qual ela
+  pode ser excluída (quando há aviso final no ciclo atual), a quantidade de documentos do usuário em
+  cada coleção de `UserDataCollections` e o total (contagem no banco, feita na hora, com
+  `UserDataCollections.CountPerCollectionAsync`) e quantas conexões bancárias não desconectadas
+  ele tem. Só contagens: nenhum dado financeiro, nome ou e-mail. Usuário inexistente, excluído ou
+  com ID fora do formato do MongoDB → `404`. A regra é uma classe pura, verificada nesta ordem e
+  sem exceção pelo admin: `UserNotFound` (inexistente ou excluído); `PremiumActive` (plano
+  `Premium` em `Trial`, `Active` ou `PastDue`, a mesma regra da seleção dos avisos; `Expired` e
+  `Cancelled` não bloqueiam); `ReturnedAfterNotice` (há aviso de um ciclo anterior, ou seja, a
+  pessoa voltou a acessar depois dele); `FinalNoticeNotSent` (sem aviso final no ciclo atual, ou
+  sem `deletionEligibleAt` gravado); `GracePeriodNotOver` (aviso final enviado, mas
+  `deletionEligibleAt` ainda não chegou); e `Eligible` (a partir do próprio instante de
+  `deletionEligibleAt`). A referência de inatividade é a mesma da seleção dos avisos: o último
+  acesso da presença; sem presença, a referência do ciclo gravado; sem ciclo, a presença mais
+  antiga da base.
+  Na listagem, cada item traz `deletionEligibility` com o mesmo código, calculado no momento da
+  consulta. A agregação sinaliza `noticeFromPreviousCycle` (há lembrete ou aviso final de um ciclo
+  anterior, sem devolver as datas antigas), para distinguir "voltou a acessar" de "aviso final não
+  enviado". O plano já buscado para a página decide o premium. A regra é aplicada pela sobrecarga
+  `InactiveAccountDeletionPolicy.Evaluate(InactiveAccountDeletionFacts, ...)`, a mesma usada pelo
+  detalhe depois de `BuildFacts`. As faixas, a ordenação, a paginação e o resumo não mudam.
+  O detalhe carrega usuário, presença, controle de avisos, assinatura e o marco da presença por
+  `InactiveAccountDeletionCheck.LoadAsync`, o mesmo usado pelo Worker antes de apagar.
+  Pedido de exclusão: `POST /api/admin/user-activity/{userId}/inactive-deletion` (política
+  `AdminAdmin`; `Viewer` e `Operator` recebem `403`), corpo `{ confirmEmail, reason }` validado no
+  controller pelo `InactiveAccountDeletionRequestValidator` (e-mail obrigatório, motivo de 10 a 500
+  caracteres sem contar os espaços nas pontas). `InactiveAccountDeletionAdminService.RequestDeletionAsync`
+  confere a regra (o mesmo `LoadAsync`) e o e-mail digitado, sem diferenciar maiúsculas nem espaços
+  nas pontas, e grava o pedido `Pending` com o motivo e o admin (`RequestedBy`). Se o usuário já tem
+  pedido ativo, devolve esse pedido com `alreadyQueued: true`, sem criar outro (índice único parcial
+  e `GetActiveByUserIdAsync`). Respostas: `200` com `requestId`, `status`, `requestedAt` e
+  `alreadyQueued`; `400` com `code` e `message` para conta não elegível (código da regra; em
+  `GracePeriodNotOver`, também `deletionEligibleAt` e a data de Brasília na mensagem) ou e-mail
+  diferente (`EmailMismatch`, via `InactiveAccountDeletionRejectedException`); `400` com `errors`
+  para entrada inválida; `404` para usuário inexistente, excluído ou com ID inválido. Aceito ou
+  recusado pela regra, o pedido vai para a auditoria (ação `user-activity/inactive-deletion`, alvo o
+  ID do usuário, parâmetros só com o motivo, resultado com o ID do pedido ou o código da recusa);
+  o e-mail digitado nunca é gravado nem registrado em log. O controller grava a auditoria por
+  `IAdminAuditRecorder`, a interface do `AdminAuditService`.
+  A exclusão em si é feita pelo Worker (`InactiveAccountDeletionWorker`, ver "Exclusão de contas
+  inativas" na seção do Worker). Na listagem, cada item traz `deletionRequestStatus`, o pedido mais
+  recente do usuário (`status`, `requestedAt`, `finishedAt`, `cancelReason` ou `errorType`, sem o
+  motivo), ou nulo se nunca houve. O `$lookup` em `inactive_account_deletion_requests` fica depois
+  do `$limit` da página, então não pesa no total nem no resumo. Depois de `Completed`, o usuário
+  some da listagem, porque foi apagado.
 - **Templates de e-mail** (`AdminEmailTemplatesController` → `EmailTemplateAdminService`, na
   Application; especificação 013) — `/api/admin/email-templates`, um template por `EmailType` na
   coleção `email_templates`. `GET` (lista) e `GET /{type}` (detalhe com o Markdown), com o
@@ -750,6 +810,7 @@ sobre Application + Infrastructure. Cada worker tem um par
 | `StatementImportWorker` | `StatementImport` | Processa a fila de importações de extrato de conta em PDF, imagens ou planilha por IA (`StatementImportProcessor` → `StatementImportProcessingService`); verifica a fila a cada 10 s e só registra execução quando há trabalho |
 | `EmailOutboxWorker` | `EmailOutbox` | Envia os e-mails da fila `email_outbox` pelo provedor de `Email:Provider` (`EmailOutboxProcessor` → `EmailOutboxProcessingService`); verifica a fila a cada 15 s e só registra execução quando há trabalho |
 | `InactivityNoticeWorker` | `InactivityNotices` | Uma vez por dia (10:00 de Brasília), enfileira os avisos de ausência para usuários inativos: lembrete aos 45 dias e aviso final aos 60, até 50 e-mails por execução (`InactivityNoticeProcessor` → `InactivityNoticeService`) |
+| `InactiveAccountDeletionWorker` | `InactiveAccountDeletion` | Executa os pedidos de exclusão de contas inativas feitos pelo admin (`InactiveAccountDeletionProcessor` → `InactiveAccountDeletionProcessingService`), um por vez; verifica os pedidos a cada 15 s e só registra execução quando há trabalho |
 
 Destaques:
 
@@ -791,6 +852,41 @@ na seção `InactivityNoticeSchedule`):
 - Aceita `run-now`, `pause` e `resume` pelo Backoffice; pausado, não envia e recusa o `run-now`.
 - Os links dos e-mails usam `Email:WebBaseUrl` (login e página de desativação) e
   `Email:ApiBaseUrl` (cancelamento em um clique do `List-Unsubscribe`).
+
+**Exclusão de contas inativas** (`InactiveAccountDeletionWorker`, especificação 015; opção
+`PollIntervalSeconds` na seção `InactiveAccountDeletion`, padrão 15, de 1 a 3600, validada na subida):
+
+- A exclusão roda no Worker, e não na API Backoffice, porque precisa do cliente do Banco MCP e da
+  `Encryption:Key` para revogar o consentimento bancário (`AccountDeletionService`, registrado no
+  Worker). O Backoffice só grava o pedido em `inactive_account_deletion_requests`.
+- Cada ciclo (`InactiveAccountDeletionProcessingService`, na Application): devolve para `Pending`
+  os pedidos presos em `Processing` há mais de 10 minutos (com 3 execuções interrompidas, o pedido
+  falha com `ExecucaoInterrompida`) e reserva atomicamente (`FindOneAndUpdate`) até 5 pedidos, um
+  por vez, do mais antigo para o mais novo. Esses limites ficam no código
+  (`InactiveAccountDeletionProcessingSettings`).
+- Por pedido:
+  - confere de novo a regra com `InactiveAccountDeletionCheck.LoadAsync` (a mesma do detalhe no
+    Backoffice); conta que deixou de ser elegível (voltou a acessar, virou premium, já foi
+    excluída, prazo não terminado) → `Cancelled` com o código da regra em `cancelReason`, sem
+    enviar nem apagar nada;
+  - enfileira o e-mail `InactiveAccountDeleted` **sem `userId`** (só o endereço, para não ser
+    apagado com a conta; `{{nome}}` e `{{link}}` = `Email:WebBaseUrl` + `/register`) e grava
+    `deletedEmailQueuedAt` no pedido. O e-mail sai uma vez por ciclo de inatividade: não sai de
+    novo na execução retomada nem em um novo pedido feito depois de uma falha, quando outro pedido
+    do usuário já o enfileirou depois do aviso final do ciclo atual. Falha ao enfileirar → o
+    pedido falha antes de apagar;
+  - apaga a conta com `DeleteUserAccountAsAdminAsync` e conclui o pedido (`Completed`) com
+    `deletedCounts` por coleção e `totalDeleted`. Usuário apagado entre a verificação e a exclusão
+    → `Cancelled` com `UserNotFound`. Qualquer outro erro → `Failed`, só com o tipo da exceção
+    em `errorType`; o usuário não é apagado e um novo pedido conclui a exclusão.
+- O registro em `worker_process_logs` leva os IDs do pedido e do usuário, o admin, o resultado e
+  as contagens; nunca e-mail, nome ou motivo. Os logs levam só IDs, códigos e contagens.
+- Aceita `run-now`, `pause` e `resume` pelo Backoffice; pausado, não executa pedidos.
+- Coleção `inactive_account_deletion_requests`: índice único parcial `userId_active_unique` em
+  `userId` sobre `isActive: true` (verdadeiro só em `Pending` e `Processing`), que impede dois
+  pedidos ativos para o mesmo usuário (`TryCreateAsync` devolve falso); depois de `Completed`,
+  `Cancelled` ou `Failed`, um novo pedido é aceito. Índices também em `status + requestedAt`
+  (reserva) e `userId + requestedAt`. Criados pela API Operacional na subida, como os demais.
 
 **Importação de fatura de cartão** (`InvoiceImportWorker`, opções na seção `InvoiceImport`):
 
@@ -910,7 +1006,11 @@ mesmos padrões da fatura; especificação 011):
   espera de 1, 5, 15 e 60 minutos (depois, 60) até `MaxAttempts` (5), quando vira `Failed`. Os
   cabeçalhos extras do item vão no campo `headers` do Resend; o provedor `Log` registra só os nomes
   deles. Ao enviar ou falhar de vez, os valores dos placeholders e os cabeçalhos (que podem conter
-  link com token) são apagados do item. Desligamento do host devolve o item à fila sem contar a tentativa.
+  link com token) são apagados do item. Item sem `userId` (ausente, nulo ou vazio: envio de teste
+  dos templates e e-mail de conta excluída por inatividade, que não são apagados com a conta) perde
+  também o `toEmail`, no mesmo update (pipeline com `$cond` em `BuildSentUpdate` e
+  `BuildFailedUpdate`, também na liberação dos presos que esgotaram as tentativas). Desligamento do
+  host devolve o item à fila sem contar a tentativa.
 - O MongoDB apaga cada item 30 dias após a criação (índice TTL `createdAt_ttl`). A coleção está em
   `UserDataCollections` (exclusão de conta e limpeza de órfãos).
 - Logs e `worker_process_logs` só com tipo, ID do item, ID do usuário, tentativas e motivo (ex.:
@@ -993,10 +1093,27 @@ recomendação de backup), E-mails (templates), Assinaturas, Uso dos usuários e
   limites da API a partir do momento da consulta — e plataforma. Usuário sem presença ocupa as
   colunas de uso com "Sem registro desde DD/MM/AAAA" (`noRecordSince`) ou "Sem registro", em
   destaque neutro, diferente do de inatividade. Avisos de ausência (especificação 014): colunas
-  "Lembrete" e "Aviso final" (data e hora do ciclo atual) e "Exclusão a partir de" (data), com "—"
-  quando não houver; quem desativou os lembretes tem "Desativados em DD/MM/AAAA" na coluna do
-  lembrete. A faixa "Aviso final enviado" (`finalNoticeSent`) lista só quem recebeu o aviso final do
-  ciclo atual, ordenado pela data de exclusão.
+  "Lembrete" e "Aviso final" (data e hora do ciclo atual), com "—" quando não houver; quem
+  desativou os lembretes tem "Desativados em DD/MM/AAAA" na coluna do lembrete. A faixa "Aviso final
+  enviado" (`finalNoticeSent`) lista só quem recebeu o aviso final do ciclo atual, ordenado pela data
+  de exclusão. Exclusão de contas inativas (especificação 015): a coluna "Exclusão" mostra a
+  situação (`deletionEligibility`) com o motivo em português — "Pode ser excluída" (prazo terminou
+  em DD/MM/AAAA), "Aguardando prazo" (prazo termina em DD/MM/AAAA) ou "Não pode" (premium em
+  vigor, voltou a acessar após o aviso final, aviso final não enviado), datas em Brasília — e o
+  botão "Ver dados", que abre um detalhe em modal. O detalhe só chama
+  `GET /api/admin/user-activity/{userId}/deletion-info` ao abrir: situação atual, conexões bancárias
+  ativas, total e documentos por coleção; erro de carregamento com "Tentar novamente" (`404` vira
+  "Usuário não encontrado"). O nome fica fixo ao rolar a tabela na horizontal em telas menores.
+  No detalhe, "Excluir conta" fica desabilitado, com o motivo, para conta não elegível ou com
+  exclusão em andamento; depois de uma falha vira "Pedir a exclusão de novo". A confirmação avisa
+  que a ação é irreversível, mostra o total de documentos e a conexão bancária e só envia
+  `POST /api/admin/user-activity/{userId}/inactive-deletion` com o e-mail digitado igual ao do
+  usuário (sem diferenciar maiúsculas) e o motivo de 10 a 500 caracteres; os erros da API aparecem
+  na janela, e o `403` vira "Somente Admin". A linha mostra o pedido mais recente
+  (`deletionRequestStatus`): "Exclusão em andamento" (no lugar da situação), "Falha na exclusão"
+  com o tipo do erro, "Exclusão cancelada" com o motivo da regra ou "Exclusão concluída". Depois do
+  pedido a lista é recarregada, e enquanto houver exclusão em andamento na página ela se atualiza
+  a cada 10 s, até a conta sumir da lista.
 
 - **Assistente → Dashboard** (`/assistant`):
   - filtro de 7, 30 ou 90 dias ou personalizado, em datas de Brasília, agrupado por dia ou semana;
@@ -1068,7 +1185,9 @@ permitidos e obrigatórios — `{{nome}}`, `{{link}}`, `{{validade}}`, `{{email}
 `{{linkDescadastro}}` e `{{dataExclusao}}` —, assunto e corpo padrão em Markdown, HTML e texto, dados
 de exemplo, o layout fixo e `ContentOrDefault`, que escolhe entre o template gravado e o padrão; os
 lembretes de ausência exigem `{{linkDescadastro}}` e o aviso final exige `{{dataExclusao}}` e não
-aceita `{{linkDescadastro}}`), `EmailRenderer` (substituição em uma passada, sem diferenciar
+aceita `{{linkDescadastro}}`; o aviso de conta excluída por inatividade, `InactiveAccountDeleted`
+da especificação 015, aceita só `{{nome}}` e `{{link}}`, obrigatório, com o link do cadastro
+`/register` do Web), `EmailRenderer` (substituição em uma passada, sem diferenciar
 maiúsculas no nome do placeholder; no HTML os valores são escapados, mantendo acentos), `EmailTemplateMarkdown` (`EmailTemplateDraft` e a proteção dos
 placeholders na conversão do Markdown feita pelo Backoffice) e `EmailAddressMask` (endereço
 mascarado para a auditoria). Fora da pasta ficam `EmailOutboxService`
@@ -1240,8 +1359,9 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `MonthlySnapshot` | Snapshot mensal do patrimônio |
 | `UserReport` | Relato/feedback do usuário |
 | `UserPresence` | Presença do usuário, um documento por usuário: primeiro e último login, último acesso, contador de logins, dias distintos com acesso (dia de Brasília, com o último dia contado em `LastActiveDay`) e plataforma do último acesso (`UserPlatform`); sem IP, nome, e-mail ou User-Agent — coleção `user_presences`, com índice único em `userId` e índice em `lastAccessAt`. Gravada só por upsert atômico no login e na renovação de sessão; apagada no fluxo LGPD |
-| `EmailOutboxItem` | Item da fila de e-mails: usuário (opcional), destinatário, tipo (`EmailType`), valores dos placeholders e cabeçalhos extras opcionais (`headers`; ambos apagados após o envio ou a falha definitiva), situação (`EmailOutboxStatus`), tentativas, próxima tentativa, início do envio, motivo da última falha, criação e envio — coleção `email_outbox`, com TTL de 30 dias em `createdAt`, índice de reserva `status + nextAttemptAt` e índice `userId + type + createdAt`; apagada no fluxo LGPD |
+| `EmailOutboxItem` | Item da fila de e-mails: usuário (opcional), destinatário, tipo (`EmailType`), valores dos placeholders e cabeçalhos extras opcionais (`headers`; ambos apagados após o envio ou a falha definitiva, junto com o destinatário quando não há usuário), situação (`EmailOutboxStatus`), tentativas, próxima tentativa, início do envio, motivo da última falha, criação e envio — coleção `email_outbox`, com TTL de 30 dias em `createdAt`, índice de reserva `status + nextAttemptAt` e índice `userId + type + createdAt`; apagada no fluxo LGPD |
 | `UserToken` | Token enviado por e-mail, de uso único (o de desativação dos lembretes de ausência é reutilizável enquanto válido): usuário, finalidade (`UserTokenPurpose`), hash SHA-256 do token (o texto claro só existe no link), e-mail para o qual foi emitido, validade, uso, invalidação e criação — coleção `user_tokens`, com índice único em `tokenHash`, índice `userId + purpose` e TTL de 7 dias após `expiresAt`; apagada no fluxo LGPD |
+| `InactiveAccountDeletionRequest` | Pedido de exclusão de conta inativa pelo admin (especificação 015): usuário (só o ID), admin (`RequestedBy`), motivo, situação (`InactiveAccountDeletionRequestStatus`), `IsActive` (verdadeiro em `Pending` e `Processing`), código da regra que cancelou (`CancelReason`), tipo do erro (`ErrorType`), execuções, contagens apagadas por coleção (`DeletedCounts`) e total (`TotalDeleted`), quando o e-mail de conta excluída foi enfileirado (`DeletedEmailQueuedAt`), pedido, início, fim e atualização — coleção `inactive_account_deletion_requests`, com índice único parcial em `userId` sobre `isActive: true`; **não** é apagada no fluxo LGPD (`UserDataCollections.Exceptions`), porque é o registro do resultado da exclusão |
 | `UserInactivityNotice` | Controle dos avisos de ausência (especificação 014), um documento por usuário: referência de inatividade do ciclo (`CycleAccessAt`), data do lembrete (`ReminderSentAt`), data do aviso final (`FinalNoticeSentAt`) e a partir de quando a conta pode ser excluída (`DeletionEligibleAt`, data do aviso final + prazo, a mesma do e-mail), criação e atualização. Quando a referência atual é posterior a `CycleAccessAt` (a pessoa voltou a acessar), as datas são do ciclo anterior e não valem; o próximo envio as reinicia no mesmo update. Gravado só pelas reservas condicionais do `UserInactivityNoticeRepository` — coleção `user_inactivity_notices`, com índice único em `userId`; apagada no fluxo LGPD |
 | `EmailTemplate` | Template editável de um tipo de e-mail (dados do sistema, sem usuário): o `EmailType` como `_id` (um por tipo), assunto, corpo em Markdown, HTML e texto puro gerados dele (sem o layout fixo), última alteração e operador (`system` no padrão) — coleção `email_templates`, com os padrões criados pela API Backoffice |
 | `AssistantConversation` | Conversa do usuário com o assistente financeiro (título, última mensagem, contagem, soft delete) — coleção `assistant_conversations` |
@@ -1260,8 +1380,11 @@ Enums: `AccountType`, `CategoryType`, `TransactionType`, `TransactionStatus`,
 `AssistantMessageRole`, `AssistantMessageStatus`, `AssistantFeedbackRating`,
 `AssistantPendingActionStatus`, `AssistantPendingActionType`, `AssistantRecategorizationItemStatus`,
 `AssistantTransactionSource`, `EmailType` (`EmailConfirmation`, `PasswordReset`,
-`PasswordChanged`, `EmailChangedNotice`, `InactivityReminder`, `InactivityFinalNotice`), `EmailOutboxStatus` (`Pending`, `Sending`, `Sent`,
-`Failed`), `UserTokenPurpose` (`EmailConfirmation`, `PasswordReset`, `InactivityReminderOptOut`; gravado como texto).
+`PasswordChanged`, `EmailChangedNotice`, `InactivityReminder`, `InactivityFinalNotice`,
+`InactiveAccountDeleted`), `EmailOutboxStatus` (`Pending`, `Sending`, `Sent`,
+`Failed`), `UserTokenPurpose` (`EmailConfirmation`, `PasswordReset`, `InactivityReminderOptOut`; gravado como texto),
+`InactiveAccountDeletionRequestStatus` (`Pending`, `Processing`, `Completed`, `Cancelled`,
+`Failed`; gravado como texto).
 
 ---
 
@@ -1317,7 +1440,8 @@ automaticamente (veja a seção 9).
 
 - **Framework:** xUnit · **Mocks:** NSubstitute (`Substitute.For<IInterface>()`).
 - Projeto: `tests/MoneyManager.Tests` com subpastas `Domain/`, `Application/`,
-  `Presentation/` espelhando as camadas.
+  `Presentation/` espelhando as camadas. Referencia a API Operacional, a API Backoffice e o
+  Worker, então os controllers das duas APIs são testados em `Presentation/Controllers/`.
 - Padrão **Arrange / Act / Assert** com comentários de seção.
 - Um `Assert` por teste sempre que possível.
 - Cobertura mínima: **caminho feliz + ao menos um caso de erro** por service.
@@ -1396,7 +1520,7 @@ Configurado via arquivos `railway.*.toml` (`railway.api.toml`,
   `AdminCors__AllowedOrigins__*`).
 - **Frontends:** `NEXT_PUBLIC_API_URL` (web, embutida no build) /
   `ADMIN_API_URL` e `NEXT_PUBLIC_ADMIN_API_URL` (backoffice).
-- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `InactivityNoticeSchedule__*` (Worker, opcionais — horário, fuso e regras dos avisos de ausência: `Hour` 10, `ReminderDays` 45, `FinalNoticeDays` 60, `MinDaysBetweenNotices` 7, `DeletionGraceDays` 15 e `MaxEmailsPerRun` 50; fora da faixa o Worker não sobe), `Email__Provider` (Worker — `Log`, padrão, ou `Resend`), `Email__ResendApiKey` (Worker — só por variável de ambiente; obrigatória com `Resend`, senão o Worker não sobe), `Email__FromAddress`/`Email__FromName` (remetente), `Email__WebBaseUrl` (Worker e API Operacional — URL do Web nos links; a API monta o link de confirmação com ela e não sobe se não for uma URL http(s) absoluta), `Email__ApiBaseUrl` (Worker — URL pública da API Operacional, usada no cabeçalho `List-Unsubscribe` dos lembretes de ausência; padrão `http://localhost:5000` e `https://api.moneymanager.com.br` em `appsettings.Production.json`; o Worker não sobe se não for uma URL http(s) absoluta), `EmailConfirmation__EnforceAfterDeadline` (API Operacional — bloqueia quem passou do prazo sem confirmar o e-mail; padrão `false`, só ligar depois de o envio pelo domínio funcionar), `EmailOutbox__*` (Worker, opcionais — intervalo, tentativas, item preso e itens por ciclo), `Efi__*`
+- **Integrações:** `Anthropic__ApiKey`/`Anthropic__Model` (IA — compartilhadas entre API e Worker), `InvoiceImport__FallbackModel` (Worker — modelo da leitura de contingência da importação de fatura, padrão `claude-sonnet-5-5`), `StatementImport__FallbackModel` (Worker — idem na importação de extrato), `AssistantRetentionSchedule__RetentionMonths` (Worker, opcional — meses sem mensagem até a conversa do assistente ser apagada, de 1 a 120, padrão 12), `InactivityNoticeSchedule__*` (Worker, opcionais — horário, fuso e regras dos avisos de ausência: `Hour` 10, `ReminderDays` 45, `FinalNoticeDays` 60, `MinDaysBetweenNotices` 7, `DeletionGraceDays` 15 e `MaxEmailsPerRun` 50; fora da faixa o Worker não sobe), `Email__Provider` (Worker — `Log`, padrão, ou `Resend`), `Email__ResendApiKey` (Worker — só por variável de ambiente; obrigatória com `Resend`, senão o Worker não sobe), `Email__FromAddress`/`Email__FromName` (remetente), `Email__WebBaseUrl` (Worker e API Operacional — URL do Web nos links; a API monta o link de confirmação com ela e não sobe se não for uma URL http(s) absoluta), `Email__ApiBaseUrl` (Worker — URL pública da API Operacional, usada no cabeçalho `List-Unsubscribe` dos lembretes de ausência; padrão `http://localhost:5000` e `https://api.moneymanager.com.br` em `appsettings.Production.json`; o Worker não sobe se não for uma URL http(s) absoluta), `EmailConfirmation__EnforceAfterDeadline` (API Operacional — bloqueia quem passou do prazo sem confirmar o e-mail; padrão `false`, só ligar depois de o envio pelo domínio funcionar), `EmailOutbox__*` (Worker, opcionais — intervalo, tentativas, item preso e itens por ciclo), `InactiveAccountDeletion__PollIntervalSeconds` (Worker, opcional — intervalo de verificação dos pedidos de exclusão de contas inativas, padrão 15, de 1 a 3600; fora da faixa o Worker não sobe), `Efi__*`
   (EfiBank). `Assistant__*` (opcionais, API Operacional) sobrescrevem os limites técnicos e a
   tabela de preços do assistente definidos na seção `Assistant` do `appsettings.json`;
   `Assistant__Pricing__*` também existe no Backoffice, que só aceita modelos dessa tabela, e precisa

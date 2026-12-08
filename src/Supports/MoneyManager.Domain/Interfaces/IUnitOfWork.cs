@@ -34,5 +34,6 @@ public interface IUnitOfWork : IDisposable
     IEmailTemplateRepository EmailTemplates { get; }
     IUserTokenRepository UserTokens { get; }
     IUserInactivityNoticeRepository UserInactivityNotices { get; }
+    IInactiveAccountDeletionRequestRepository InactiveAccountDeletionRequests { get; }
     Task<int> SaveChangesAsync();
 }

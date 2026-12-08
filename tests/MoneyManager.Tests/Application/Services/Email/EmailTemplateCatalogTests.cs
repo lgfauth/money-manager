@@ -121,6 +121,37 @@ public class EmailTemplateCatalogTests
     }
 
     [Fact]
+    public void InactiveAccountDeleted_ShouldRequireTheLinkAndAllowOnlyNameAndLink()
+    {
+        // Arrange — a conta já não existe: sem data de exclusão, dias sem acesso nem descadastro
+        var definition = EmailTemplateCatalog.Get(EmailType.InactiveAccountDeleted);
+
+        // Assert
+        Assert.Equal([EmailTemplateCatalog.Link], definition.RequiredPlaceholders);
+        Assert.Equal([EmailTemplateCatalog.Name, EmailTemplateCatalog.Link], definition.AllowedPlaceholders);
+        Assert.Equal("Conta excluída por inatividade", definition.DisplayName);
+    }
+
+    [Fact]
+    public void InactiveAccountDeleted_WithSampleValues_ShouldRenderTheRegisterLink()
+    {
+        // Arrange — mesma montagem da pré-visualização do Backoffice
+        var definition = EmailTemplateCatalog.Get(EmailType.InactiveAccountDeleted);
+
+        // Act
+        var email = EmailRenderer.Render(definition.DefaultContent, definition.SampleValues);
+
+        // Assert
+        Assert.Equal("Sua conta no MoneyManager foi excluída", email.Subject);
+        Assert.Contains("Olá, Maria!", email.Html);
+        Assert.Contains("Olá, Maria!", email.Text);
+        Assert.Contains("href=\"https://moneymanager.com.br/register\"", email.Html);
+        Assert.Contains("https://moneymanager.com.br/register", email.Text);
+        Assert.Contains("criar uma conta nova", email.Text);
+        Assert.DoesNotContain("{{", email.Subject + email.Html + email.Text);
+    }
+
+    [Fact]
     public void EmailChangedNotice_ShouldNotAllowTheLink()
     {
         // Assert — o aviso vai ao endereço antigo e não leva link com token

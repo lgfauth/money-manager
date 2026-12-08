@@ -18,6 +18,29 @@ export type UserActivityFilters = {
 
 export type UserPlatform = "Mobile" | "Desktop" | "Unknown";
 
+// Situação para a exclusão por inatividade (especificação 015), no momento da consulta.
+// "UserNotFound" só aparece no detalhe (deletion-info).
+export type InactiveAccountDeletionEligibility =
+  | "Eligible"
+  | "UserNotFound"
+  | "PremiumActive"
+  | "ReturnedAfterNotice"
+  | "FinalNoticeNotSent"
+  | "GracePeriodNotOver";
+
+export type InactiveAccountDeletionRequestStatus = "Pending" | "Processing" | "Completed" | "Cancelled" | "Failed";
+
+// Pedido de exclusão mais recente do usuário (sem o motivo informado pelo admin)
+export interface UserActivityDeletionRequestStatusDto {
+  status: InactiveAccountDeletionRequestStatus | string;
+  requestedAt: string;
+  finishedAt: string | null;
+  // Código da regra que cancelou o pedido (ex.: "ReturnedAfterNotice")
+  cancelReason: string | null;
+  // Tipo do erro que fez o pedido falhar
+  errorType: string | null;
+}
+
 // Sem presença (hasPresence = false), contadores e datas de acesso vêm nulos
 export interface UserActivityItemDto {
   userId: string;
@@ -41,6 +64,10 @@ export interface UserActivityItemDto {
   deletionEligibleAt: string | null;
   // Desde quando a pessoa desativou os lembretes; nulo se estão ativos
   inactivityRemindersDisabledAt: string | null;
+  // Com "GracePeriodNotOver", o prazo termina em deletionEligibleAt
+  deletionEligibility: InactiveAccountDeletionEligibility | string;
+  // Nulo se nunca houve pedido de exclusão
+  deletionRequestStatus: UserActivityDeletionRequestStatusDto | null;
 }
 
 // Considera a busca, mas não a faixa
@@ -64,4 +91,38 @@ export interface UserActivityListResponseDto {
   summary: UserActivitySummaryDto;
   // Criação do registro de presença mais antigo; nulo se ainda não houver nenhum
   noRecordSince: string | null;
+}
+
+// GET /api/admin/user-activity/{userId}/deletion-info: contagens feitas na hora, no banco
+export interface UserDataCollectionCountDto {
+  collectionName: string;
+  count: number;
+}
+
+export interface InactiveAccountDeletionInfoDto {
+  userId: string;
+  eligibility: InactiveAccountDeletionEligibility | string;
+  deletionEligibleAt: string | null;
+  // Na ordem de exclusão; o próprio cadastro do usuário não entra no total
+  collections: UserDataCollectionCountDto[];
+  totalDocuments: number;
+  // Conexões não desconectadas, cujo consentimento a exclusão tenta revogar
+  activeBankConnectionCount: number;
+  hasActiveBankConnection: boolean;
+}
+
+// POST /api/admin/user-activity/{userId}/inactive-deletion (só Admin): o e-mail digitado precisa ser o
+// do usuário; o motivo tem de 10 a 500 caracteres
+export interface InactiveAccountDeletionRequestDto {
+  confirmEmail: string;
+  reason: string;
+}
+
+// Pedido criado ou, com alreadyQueued, o pedido ativo que já existia
+export interface InactiveAccountDeletionRequestResponseDto {
+  requestId: string;
+  userId: string;
+  status: InactiveAccountDeletionRequestStatus | string;
+  requestedAt: string;
+  alreadyQueued: boolean;
 }

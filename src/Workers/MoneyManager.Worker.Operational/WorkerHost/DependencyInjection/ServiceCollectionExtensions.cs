@@ -77,6 +77,15 @@ public static class ServiceCollectionExtensions
             .Bind(configuration.GetSection(EmailOutboxOptions.SectionName))
             .ValidateOnStart();
 
+        services
+            .AddOptions<InactiveAccountDeletionOptions>()
+            .Bind(configuration.GetSection(InactiveAccountDeletionOptions.SectionName))
+            .Validate(
+                o => o.IsValid(),
+                $"{InactiveAccountDeletionOptions.SectionName}:PollIntervalSeconds deve ficar entre " +
+                $"{InactiveAccountDeletionOptions.MinPollIntervalSeconds} e {InactiveAccountDeletionOptions.MaxPollIntervalSeconds}.")
+            .ValidateOnStart();
+
         services.AddSingleton<ITimeProvider>(sp => new SystemTimeProvider(TimeProvider.System));
         services.AddProcessLogger();
 
@@ -92,6 +101,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<AssistantRetentionProcessor>();
         services.AddScoped<EmailOutboxProcessor>();
         services.AddScoped<InactivityNoticeProcessor>();
+        services.AddScoped<InactiveAccountDeletionProcessor>();
 
         services.AddHostedService<ScheduledTransactionWorker>();
         services.AddHostedService<CreditCardInvoiceWorker>();
@@ -103,6 +113,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<AssistantRetentionWorker>();
         services.AddHostedService<EmailOutboxWorker>();
         services.AddHostedService<InactivityNoticeWorker>();
+        services.AddHostedService<InactiveAccountDeletionWorker>();
 
         return services;
     }

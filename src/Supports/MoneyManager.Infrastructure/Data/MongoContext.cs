@@ -443,6 +443,16 @@ public class MongoContext
         var userInactivityNoticesCollection = _database.GetCollection<UserInactivityNotice>(UserInactivityNoticeRepository.CollectionName);
         await userInactivityNoticesCollection.Indexes.CreateOneAsync(BuildUserInactivityNoticeUserIdIndex());
 
+        // Pedidos de exclusão de contas inativas pelo admin (especificação 015)
+        if (!collectionNames.Contains(InactiveAccountDeletionRequestRepository.CollectionName))
+        {
+            await _database.CreateCollectionAsync(InactiveAccountDeletionRequestRepository.CollectionName);
+        }
+        var deletionRequestsCollection = _database.GetCollection<InactiveAccountDeletionRequest>(InactiveAccountDeletionRequestRepository.CollectionName);
+        await deletionRequestsCollection.Indexes.CreateOneAsync(BuildInactiveAccountDeletionActiveRequestIndex());
+        await deletionRequestsCollection.Indexes.CreateOneAsync(BuildInactiveAccountDeletionClaimIndex());
+        await deletionRequestsCollection.Indexes.CreateOneAsync(BuildInactiveAccountDeletionUserIndex());
+
         await CreateAssistantCollectionsAndIndexesAsync(collectionNames);
     }
 
@@ -550,6 +560,37 @@ public class MongoContext
         new(
             Builders<UserInactivityNotice>.IndexKeys.Ascending(n => n.UserId),
             new CreateIndexOptions { Name = UserInactivityNoticeUserIdIndexName, Unique = true });
+
+    /// <summary>Nome do índice único parcial dos pedidos de exclusão ativos por usuário.</summary>
+    public const string InactiveAccountDeletionActiveRequestIndexName = "userId_active_unique";
+
+    /// <summary>
+    /// Índice único sobre <c>userId</c> só nos pedidos ativos (<c>isActive: true</c>, isto é,
+    /// <c>Pending</c> ou <c>Processing</c>): no máximo um pedido em andamento por usuário. Pedidos
+    /// concluídos, cancelados ou com falha ficam fora do índice, então um novo pedido é aceito depois
+    /// deles. O filtro é por igualdade a um booleano, aceito por qualquer versão do MongoDB.
+    /// </summary>
+    public static CreateIndexModel<InactiveAccountDeletionRequest> BuildInactiveAccountDeletionActiveRequestIndex() =>
+        new(
+            Builders<InactiveAccountDeletionRequest>.IndexKeys.Ascending(r => r.UserId),
+            new CreateIndexOptions<InactiveAccountDeletionRequest>
+            {
+                Name = InactiveAccountDeletionActiveRequestIndexName,
+                Unique = true,
+                PartialFilterExpression = Builders<InactiveAccountDeletionRequest>.Filter.Eq(r => r.IsActive, true),
+            });
+
+    /// <summary>Reserva do próximo pedido pelo Worker e liberação dos presos: situação e data do pedido.</summary>
+    public static CreateIndexModel<InactiveAccountDeletionRequest> BuildInactiveAccountDeletionClaimIndex() =>
+        new(Builders<InactiveAccountDeletionRequest>.IndexKeys
+            .Ascending(r => r.Status)
+            .Ascending(r => r.RequestedAt));
+
+    /// <summary>Pedidos de um usuário, do mais recente para o mais antigo.</summary>
+    public static CreateIndexModel<InactiveAccountDeletionRequest> BuildInactiveAccountDeletionUserIndex() =>
+        new(Builders<InactiveAccountDeletionRequest>.IndexKeys
+            .Ascending(r => r.UserId)
+            .Descending(r => r.RequestedAt));
 
     /// <summary>
     /// Coleções e índices do assistente financeiro (especificação 009). O documento de

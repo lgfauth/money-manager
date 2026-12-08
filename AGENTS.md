@@ -93,8 +93,9 @@ Arquivo: `src/Frontends/MoneyManager.Web/public/changelog.md` (exibido no modal 
     nunca dentro dos services.
   - Toda query passa por repositório via `IUnitOfWork`; toda query de dados de usuário filtra por `UserId`.
   - Erros por exceções específicas tratadas no `ExceptionHandlingMiddleware` (não há Result pattern).
-  - Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na limpeza de dados
-    órfãos do Backoffice e na desvinculação bancária.
+  - Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na exclusão de contas
+    inativas pelo admin (executada pelo Worker), na limpeza de dados órfãos do Backoffice e na
+    desvinculação bancária.
   - DTOs com sufixo `RequestDto` / `ResponseDto`; tudo `async/await`, sem `.Result`/`.Wait()`.
   - Sem CQRS, MediatR ou AutoMapper; não adicione pacotes NuGet/npm sem pedido explícito.
 - **Frontend Web:** dados do servidor via hooks TanStack Query em `src/hooks` (componentes não

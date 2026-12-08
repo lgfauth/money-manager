@@ -39,6 +39,11 @@ public abstract class UserDataCollection
 public sealed record UserDataExemption(Type EntityType, string Justification);
 
 /// <summary>
+/// Quantidade de documentos de um usuário em uma coleção de <see cref="UserDataCollections.All"/>.
+/// </summary>
+public sealed record UserDataCollectionCount(string CollectionName, long Count);
+
+/// <summary>
 /// Fonte única das coleções com dados de usuário. É usada pela exclusão de conta e deve
 /// receber toda coleção nova que guarde dados de usuário (o teste de cobertura falha se
 /// uma entidade com <c>UserId</c> ficar fora desta lista e de <see cref="Exceptions"/>).
@@ -93,9 +98,36 @@ public static class UserDataCollections
 
     /// <summary>
     /// Entidades com identificador de usuário mantidas de propósito, cada uma com a
-    /// justificativa. Hoje vazia: todas as entidades com <c>UserId</c> são apagadas.
+    /// justificativa. Não são apagadas com a conta nem alcançadas pela limpeza de dados órfãos,
+    /// que usa só <see cref="All"/>.
     /// </summary>
-    public static IReadOnlyList<UserDataExemption> Exceptions { get; } = [];
+    public static IReadOnlyList<UserDataExemption> Exceptions { get; } =
+    [
+        new(
+            typeof(InactiveAccountDeletionRequest),
+            "Registro administrativo da exclusão de conta inativa pelo admin (especificação 015): guarda só o ID "
+            + "do usuário, o admin, o motivo, a situação e as contagens apagadas, sem e-mail ou nome. É o "
+            + "registro do resultado da própria exclusão, por isso sobrevive a ela."),
+    ];
+
+    /// <summary>
+    /// Conta no banco, sem carregar documentos, os documentos do usuário em cada coleção da
+    /// lista, na ordem de <see cref="All"/>. Uma consulta por coleção.
+    /// </summary>
+    public static async Task<IReadOnlyList<UserDataCollectionCount>> CountPerCollectionAsync(
+        IUnitOfWork unitOfWork,
+        string userId)
+    {
+        var counts = new List<UserDataCollectionCount>(All.Count);
+        foreach (var collection in All)
+        {
+            counts.Add(new UserDataCollectionCount(
+                collection.CollectionName,
+                await collection.CountByUserIdAsync(unitOfWork, userId)));
+        }
+
+        return counts;
+    }
 
     private static UserDataCollection Create<T>(string collectionName, Func<IUnitOfWork, IRepository<T>> repository)
         where T : class

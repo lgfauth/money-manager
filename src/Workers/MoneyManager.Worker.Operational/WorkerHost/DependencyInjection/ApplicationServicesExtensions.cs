@@ -79,6 +79,12 @@ internal static class ApplicationServicesExtensions
         services.AddScoped<IUserTokenService, UserTokenService>();
         services.AddScoped<IInactivityNoticeService, InactivityNoticeService>();
 
+        // Exclusão de contas inativas pelo admin (InactiveAccountDeletionWorker, especificação 015): o
+        // Worker executa os pedidos gravados pelo Backoffice, porque só ele (e a API Operacional) tem o
+        // cliente do Banco MCP e a chave de criptografia para revogar o consentimento bancário
+        services.AddScoped<IAccountDeletionService, AccountDeletionService>();
+        services.AddScoped<IInactiveAccountDeletionProcessingService, InactiveAccountDeletionProcessingService>();
+
         return services;
     }
 }

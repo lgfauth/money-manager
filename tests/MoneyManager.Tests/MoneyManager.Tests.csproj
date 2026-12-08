@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\src\APIs\MoneyManager.Api.Operational\MoneyManager.Api.Operational.csproj" />
     <!-- Worker: processadores e opções dos jobs (os tipos internos ficam visíveis por InternalsVisibleTo) -->
     <ProjectReference Include="..\..\src\Workers\MoneyManager.Worker.Operational\MoneyManager.Worker.Operational.csproj" />
+    <!-- API Backoffice: controllers administrativos -->
+    <ProjectReference Include="..\..\src\APIs\MoneyManager.Api.Backoffice\MoneyManager.Api.Backoffice.csproj" />
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Domain\MoneyManager.Domain.csproj" />
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Application\MoneyManager.Application.csproj" />
     <ProjectReference Include="..\..\src\Supports\MoneyManager.Infrastructure\MoneyManager.Infrastructure.csproj" />

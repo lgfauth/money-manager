@@ -210,4 +210,36 @@ public class MongoContextIndexTests
         new(
             MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.EmailOutboxItem>(),
             MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
+
+    [Fact]
+    public void BuildInactiveAccountDeletionActiveRequestIndex_ShouldBeUniquePerUserOnlyForActiveRequests()
+    {
+        // Act
+        var index = MongoContext.BuildInactiveAccountDeletionActiveRequestIndex();
+        var keys = index.Keys.Render(DeletionRequestRenderArgs());
+        var partialFilter = index.Options.PartialFilterExpression.Render(DeletionRequestRenderArgs());
+
+        // Assert — no máximo um pedido Pending/Processing por usuário; finalizados ficam fora do índice
+        Assert.True(index.Options.Unique);
+        Assert.Equal(MongoContext.InactiveAccountDeletionActiveRequestIndexName, index.Options.Name);
+        Assert.Equal(new BsonDocument("userId", 1), keys);
+        Assert.Equal(new BsonDocument("isActive", true), partialFilter);
+    }
+
+    [Fact]
+    public void BuildInactiveAccountDeletionClaimAndUserIndexes_ShouldCoverTheClaimAndTheUserHistory()
+    {
+        // Act
+        var claimKeys = MongoContext.BuildInactiveAccountDeletionClaimIndex().Keys.Render(DeletionRequestRenderArgs());
+        var userKeys = MongoContext.BuildInactiveAccountDeletionUserIndex().Keys.Render(DeletionRequestRenderArgs());
+
+        // Assert
+        Assert.Equal(new BsonDocument { { "status", 1 }, { "requestedAt", 1 } }, claimKeys);
+        Assert.Equal(new BsonDocument { { "userId", 1 }, { "requestedAt", -1 } }, userKeys);
+    }
+
+    private static RenderArgs<MoneyManager.Domain.Entities.InactiveAccountDeletionRequest> DeletionRequestRenderArgs() =>
+        new(
+            MongoDB.Bson.Serialization.BsonSerializer.LookupSerializer<MoneyManager.Domain.Entities.InactiveAccountDeletionRequest>(),
+            MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry);
 }

@@ -112,6 +112,7 @@ public class EmailTemplateUpdateValidatorTests
     [Theory]
     [InlineData(EmailType.InactivityReminder, "Olá, {{nome}}! Faz {{diasSemAcesso}} dias. [Entrar]({{link}})", "{{linkDescadastro}}")]
     [InlineData(EmailType.InactivityFinalNotice, "Olá, {{nome}}! Faz {{diasSemAcesso}} dias. [Entrar]({{link}})", "{{dataExclusao}}")]
+    [InlineData(EmailType.InactiveAccountDeleted, "Olá, {{nome}}! Sua conta foi excluída.", "{{link}}")]
     public void Validate_InactivityEmailWithoutItsRequiredPlaceholder_ShouldFail(EmailType type, string markdown, string expected)
     {
         // Act

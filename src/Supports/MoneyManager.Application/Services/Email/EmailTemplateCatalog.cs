@@ -317,6 +317,53 @@ public static class EmailTemplateCatalog
                     [DaysWithoutAccess] = "60",
                     [DeletionDate] = "22/02/2027",
                 }),
+
+            [EmailType.InactiveAccountDeleted] = new(
+                EmailType.InactiveAccountDeleted,
+                "Conta excluída por inatividade",
+                AllowedPlaceholders: [Name, Link],
+                RequiredPlaceholders: [Link],
+                DefaultSubject: "Sua conta no MoneyManager foi excluída",
+                DefaultMarkdown:
+                    """
+                    Olá, {{nome}}!
+
+                    Como sua conta no MoneyManager ficou sem uso por muito tempo, ela foi excluída depois do aviso que enviamos, junto com todos os dados: contas, transações, orçamentos e configurações.
+
+                    Se quiser voltar a usar o MoneyManager, é só criar uma conta nova:
+
+                    [Criar uma conta]({{link}})
+
+                    Se o link não abrir, copie e cole este endereço no navegador: {{link}}
+
+                    Obrigado por ter usado o MoneyManager.
+                    """,
+                DefaultHtml:
+                    """
+                    <p>Olá, {{nome}}!</p>
+                    <p>Como sua conta no MoneyManager ficou sem uso por muito tempo, ela foi excluída depois do aviso que enviamos, junto com todos os dados: contas, transações, orçamentos e configurações.</p>
+                    <p>Se quiser voltar a usar o MoneyManager, é só criar uma conta nova:</p>
+                    <p><a href="{{link}}">Criar uma conta</a></p>
+                    <p>Se o link não abrir, copie e cole este endereço no navegador: {{link}}</p>
+                    <p>Obrigado por ter usado o MoneyManager.</p>
+                    """,
+                DefaultText:
+                    """
+                    Olá, {{nome}}!
+
+                    Como sua conta no MoneyManager ficou sem uso por muito tempo, ela foi excluída depois do aviso que enviamos, junto com todos os dados: contas, transações, orçamentos e configurações.
+
+                    Se quiser voltar a usar o MoneyManager, é só criar uma conta nova pelo link abaixo:
+
+                    {{link}}
+
+                    Obrigado por ter usado o MoneyManager.
+                    """,
+                SampleValues: new Dictionary<string, string>
+                {
+                    [Name] = "Maria",
+                    [Link] = "https://moneymanager.com.br/register",
+                }),
         };
 
     // Escapa os caracteres especiais do HTML (< > & " ') e mantém os acentos legíveis

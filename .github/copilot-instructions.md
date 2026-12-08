@@ -45,8 +45,9 @@ entre tarefas; veja o [guia SDD](../docs/SPEC-MONEY.md).
   `ConcurrencyException`…) convertidas pelo middleware — não há Result/Union pattern.
 - Acesso a dados usa repositórios (`IUnitOfWork`); garanta isolamento por `UserId`.
   Ao buscar por ID, confira a propriedade antes de usar o resultado.
-- Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na limpeza de dados
-  órfãos do Backoffice e na desvinculação bancária.
+- Soft delete (`IsDeleted = true`) no CRUD; delete físico só no fluxo LGPD, na exclusão de contas
+  inativas pelo admin (executada pelo Worker), na limpeza de dados órfãos do Backoffice e na
+  desvinculação bancária.
 - Tudo async/await, sem `.Result`/`.Wait()`.
 - Nomes em inglês (PascalCase/camelCase); comentários, logs e commits em português.
 - DTOs com sufixo `RequestDto` / `ResponseDto`; interfaces com prefixo `I`.

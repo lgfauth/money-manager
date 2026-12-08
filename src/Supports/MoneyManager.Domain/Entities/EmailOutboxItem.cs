@@ -7,8 +7,9 @@ namespace MoneyManager.Domain.Entities;
 /// <summary>
 /// Item da fila de e-mails (<c>email_outbox</c>). A API só grava o item; o Worker reserva, monta o
 /// e-mail com o template atual e envia. Depois do envio (ou da falha definitiva) os valores dos
-/// placeholders e os cabeçalhos extras, que podem conter link com token, são apagados. O MongoDB remove o item 30 dias
-/// após a criação (índice TTL em <c>createdAt</c>).
+/// placeholders e os cabeçalhos extras, que podem conter link com token, são apagados; nos itens sem
+/// <see cref="UserId"/> (que não são apagados com a conta), o endereço também é apagado. O MongoDB
+/// remove o item 30 dias após a criação (índice TTL em <c>createdAt</c>).
 /// </summary>
 [BsonIgnoreExtraElements]
 public class EmailOutboxItem
@@ -17,12 +18,18 @@ public class EmailOutboxItem
     [BsonRepresentation(BsonType.ObjectId)]
     public string Id { get; set; } = ObjectId.GenerateNewId().ToString();
 
-    /// <summary>Dono do e-mail; vazio só em envios que não pertencem a um usuário.</summary>
+    /// <summary>
+    /// Dono do e-mail; vazio só em envios que não pertencem a um usuário (envio de teste dos templates
+    /// e e-mail de conta excluída por inatividade).
+    /// </summary>
     [BsonElement("userId")]
     [BsonIgnoreIfNull]
     public string? UserId { get; set; }
 
-    /// <summary>Endereço do destinatário. Nunca vai para log.</summary>
+    /// <summary>
+    /// Endereço do destinatário. Nunca vai para log. Em item sem <see cref="UserId"/>, é apagado depois
+    /// do envio ou da falha definitiva.
+    /// </summary>
     [BsonElement("toEmail")]
     public string ToEmail { get; set; } = string.Empty;
 

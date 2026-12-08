@@ -25,5 +25,11 @@ public enum EmailType
     InactivityReminder,
 
     /// <summary>Aviso final de inatividade (60 dias sem acesso), com a data a partir da qual a conta pode ser excluída.</summary>
-    InactivityFinalNotice
+    InactivityFinalNotice,
+
+    /// <summary>
+    /// Aviso de que a conta foi excluída por inatividade, com link para criar uma conta nova. Vai
+    /// para a fila sem vínculo com o usuário, para não ser apagado junto com a conta.
+    /// </summary>
+    InactiveAccountDeleted
 }

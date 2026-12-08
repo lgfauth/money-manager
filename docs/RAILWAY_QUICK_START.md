@@ -304,6 +304,14 @@ EmailOutbox__StuckAfterMinutes=10    # item em envio além disso volta para a fi
 EmailOutbox__MaxItemsPerCycle=20     # e-mails enviados por ciclo
 ```
 
+**Exclusão de contas inativas pelo admin (`InactiveAccountDeletionWorker`)** — o Worker executa os
+pedidos gravados pelo Backoffice, porque só ele tem o cliente do Banco MCP e a `Encryption__Key` para
+revogar o consentimento bancário. Opção opcional (padrão em `appsettings.json`):
+
+```bash
+InactiveAccountDeletion__PollIntervalSeconds=15  # intervalo de verificação dos pedidos (1 a 3600; fora da faixa o Worker não sobe)
+```
+
 Mantenha `Email__Provider=Log` até o domínio estar verificado no Resend (abaixo). Depois de trocar
 para `Resend`, acompanhe o primeiro envio nos logs de processo `EmailOutbox` do Backoffice: o
 motivo de falha mostra o status devolvido pelo Resend (ex.: `Resend respondeu 403 (validation_error)`

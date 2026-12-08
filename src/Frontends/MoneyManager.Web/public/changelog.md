@@ -1,6 +1,6 @@
 # Versão 1.7.0-beta
 
-*Lançamento: 7 de dezembro de 2026*
+*Lançamento: 8 de dezembro de 2026*
 
 ---
 

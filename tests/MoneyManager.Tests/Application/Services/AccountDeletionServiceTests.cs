@@ -562,6 +562,210 @@ public class AccountDeletionServiceTests
         await _bankConnectionRepo.DidNotReceive().GetByUserIdAsync(Arg.Any<string>());
     }
 
+    // --- UserDataCollections.CountPerCollectionAsync ---
+
+    [Fact]
+    public async Task CountPerCollectionAsync_ShouldReturnCountOfEachCollectionInDeletionOrder()
+    {
+        // Arrange — valor diferente por coleção (1, 2, ..., 26)
+        for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
+        {
+            ArrangeCount(_repositoriesInDeletionOrder[i].Repository, i + 1);
+        }
+
+        // Act
+        var counts = await UserDataCollections.CountPerCollectionAsync(_unitOfWork, UserId);
+
+        // Assert
+        Assert.Equal(_repositoriesInDeletionOrder.Select(r => r.CollectionName), counts.Select(c => c.CollectionName));
+        Assert.Equal(Enumerable.Range(1, 26).Select(i => (long)i), counts.Select(c => c.Count));
+        foreach (var (_, repository) in _repositoriesInDeletionOrder)
+        {
+            Assert.DoesNotContain(repository.ReceivedCalls(), c =>
+                c.GetMethodInfo().Name == nameof(IRepository<Account>.GetByUserIdAsync));
+        }
+    }
+
+    // --- DeleteUserAccountAsAdminAsync ---
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_ShouldDeleteAllCollectionsAndUserAndReturnCounts()
+    {
+        // Arrange — usuário sem hash de senha: a variante administrativa não confere senha
+        ArrangeExistingUserWithoutPassword();
+        for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
+        {
+            ArrangeCount(_repositoriesInDeletionOrder[i].Repository, i + 1);
+        }
+
+        // Act
+        var result = await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert
+        Assert.Equal(_repositoriesInDeletionOrder.Select(r => r.CollectionName), result.DeletedCounts.Select(c => c.CollectionName));
+        Assert.Equal(Enumerable.Range(1, 26).Select(i => (long)i), result.DeletedCounts.Select(c => c.Count));
+        Assert.Equal(351, result.TotalDeleted);
+        foreach (var (collectionName, repository) in _repositoriesInDeletionOrder)
+        {
+            Assert.True(DeleteCalls(repository) == 1, $"A coleção {collectionName} deveria ser apagada uma vez.");
+        }
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        await _unitOfWork.Received(1).SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_WhenUserHasNoData_ShouldReturnZeroCountsForEveryCollection()
+    {
+        // Arrange
+        ArrangeExistingUserWithoutPassword();
+
+        // Act
+        var result = await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert
+        Assert.Equal(UserDataCollections.All.Count, result.DeletedCounts.Count);
+        Assert.All(result.DeletedCounts, c => Assert.Equal(0, c.Count));
+        Assert.Equal(0, result.TotalDeleted);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_ShouldCountEachCollectionBeforeDeletingItAndDeleteUserLast()
+    {
+        // Arrange
+        ArrangeExistingUserWithoutPassword();
+
+        // Act
+        await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert — conta e apaga coleção por coleção, na ordem da lista; usuário por último
+        Received.InOrder(() =>
+        {
+            _bankConnectionRepo.CountByUserIdAsync(UserId);
+            _bankConnectionRepo.DeleteManyByUserIdAsync(UserId);
+            _recurringRepo.CountByUserIdAsync(UserId);
+            _recurringRepo.DeleteManyByUserIdAsync(UserId);
+            _transactionRepo.CountByUserIdAsync(UserId);
+            _transactionRepo.DeleteManyByUserIdAsync(UserId);
+            _accountRepo.CountByUserIdAsync(UserId);
+            _accountRepo.DeleteManyByUserIdAsync(UserId);
+            _userPresenceRepo.CountByUserIdAsync(UserId);
+            _userPresenceRepo.DeleteManyByUserIdAsync(UserId);
+            _assistantConversationRepo.CountByUserIdAsync(UserId);
+            _assistantConversationRepo.DeleteManyByUserIdAsync(UserId);
+            _userRepo.DeleteAsync(UserId);
+            _unitOfWork.SaveChangesAsync();
+        });
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_WhenUserNotFound_ShouldThrowKeyNotFoundExceptionAndDeleteNothing()
+    {
+        // Arrange
+        _userRepo.GetByIdAsync(UserId).Returns((User?)null);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.DeleteUserAccountAsAdminAsync(UserId));
+        AssertNothingDeleted();
+        await _bankConnectionRepo.DidNotReceive().GetByUserIdAsync(Arg.Any<string>());
+        await _bankMcpClient.DidNotReceiveWithAnyArgs().DisconnectAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_WhenCollectionDeletionFails_ShouldRethrowOriginalErrorAndKeepUser()
+    {
+        // Arrange — falha ao apagar transactions
+        ArrangeExistingUserWithoutPassword();
+        _transactionRepo.DeleteManyByUserIdAsync(UserId)
+            .Returns(Task.FromException(new InvalidOperationException("falha simulada")));
+
+        // Act
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteUserAccountAsAdminAsync(UserId));
+
+        // Assert — para na coleção que falhou; as seguintes e o usuário ficam
+        var failedIndex = IndexOf("transactions");
+        for (var i = 0; i < _repositoriesInDeletionOrder.Count; i++)
+        {
+            var (collectionName, repository) = _repositoriesInDeletionOrder[i];
+            var expectedCalls = i <= failedIndex ? 1 : 0;
+            Assert.True(
+                DeleteCalls(repository) == expectedCalls,
+                $"A coleção {collectionName} deveria ter {expectedCalls} chamada(s) de exclusão.");
+        }
+        await _userRepo.DidNotReceive().DeleteAsync(Arg.Any<string>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync();
+
+        var error = Assert.Single(_logger.ReceivedCalls(), c =>
+            c.GetMethodInfo().Name == nameof(ILogger.Log) && c.GetArguments()[0] is LogLevel.Error);
+        var message = error.GetArguments()[2]!.ToString()!;
+        Assert.Contains(UserId, message);
+        Assert.DoesNotContain(UserEmail, message);
+        Assert.DoesNotContain(UserName, message);
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_RetryAfterFailure_ShouldCompleteDeletionWithRemainingCounts()
+    {
+        // Arrange — a primeira tentativa falha em transactions, depois de apagar as origens;
+        // a nova tentativa encontra as origens vazias
+        ArrangeExistingUserWithoutPassword();
+        _recurringRepo.CountByUserIdAsync(UserId).Returns(3L, 0L);
+        _transactionRepo.CountByUserIdAsync(UserId).Returns(7L, 7L);
+        _transactionRepo.DeleteManyByUserIdAsync(UserId)
+            .Returns(Task.FromException(new InvalidOperationException("falha simulada")), Task.CompletedTask);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteUserAccountAsAdminAsync(UserId));
+
+        // Act
+        var result = await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert — a nova chamada conclui e conta o que ainda existia
+        Assert.Equal(0, result.DeletedCounts.Single(c => c.CollectionName == "recurring_transactions").Count);
+        Assert.Equal(7, result.DeletedCounts.Single(c => c.CollectionName == "transactions").Count);
+        Assert.Equal(7, result.TotalDeleted);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        await _unitOfWork.Received(1).SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_WithBankConnectionsAndKey_ShouldRevokeEachConsentBeforeDeleting()
+    {
+        // Arrange
+        ArrangeExistingUserWithoutPassword(bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1", "item-2");
+
+        // Act
+        await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert
+        Received.InOrder(() =>
+        {
+            _bankMcpClient.DisconnectAsync(ApiKey, "item-1", Arg.Any<CancellationToken>());
+            _bankMcpClient.DisconnectAsync(ApiKey, "item-2", Arg.Any<CancellationToken>());
+            _bankConnectionRepo.DeleteManyByUserIdAsync(UserId);
+            _userRepo.DeleteAsync(UserId);
+        });
+        AssertLogsHaveNoPersonalData();
+    }
+
+    [Fact]
+    public async Task DeleteUserAccountAsAdminAsync_WhenRevocationFails_ShouldStillCompleteDeletion()
+    {
+        // Arrange
+        ArrangeExistingUserWithoutPassword(bankMcpApiKey: EncryptedApiKey);
+        ArrangeBankConnections("item-1");
+        _bankMcpClient.DisconnectAsync(ApiKey, "item-1", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new HttpRequestException("serviço fora do ar")));
+
+        // Act
+        await _service.DeleteUserAccountAsAdminAsync(UserId);
+
+        // Assert
+        await _bankConnectionRepo.Received(1).DeleteManyByUserIdAsync(UserId);
+        await _userRepo.Received(1).DeleteAsync(UserId);
+        Assert.Single(WarningLogs());
+        AssertLogsHaveNoPersonalData();
+    }
+
     private static void ArrangeCount(object repository, long count)
     {
         // Cada repositório implementa IRepository<T> para a sua entidade; a configuração é feita por reflexão
@@ -580,6 +784,20 @@ public class AccountDeletionServiceTests
             Name = UserName,
             Email = UserEmail,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
+            BankMcpApiKey = bankMcpApiKey,
+        };
+        _userRepo.GetByIdAsync(UserId).Returns(user);
+    }
+
+    private void ArrangeExistingUserWithoutPassword(string? bankMcpApiKey = null)
+    {
+        // Hash vazio: BCrypt.Verify lançaria exceção se a senha fosse conferida
+        var user = new User
+        {
+            Id = UserId,
+            Name = UserName,
+            Email = UserEmail,
+            PasswordHash = string.Empty,
             BankMcpApiKey = bankMcpApiKey,
         };
         _userRepo.GetByIdAsync(UserId).Returns(user);

@@ -8,6 +8,23 @@ public interface IAccountDeletionService
 {
     Task<bool> DeleteUserAccountAsync(string userId, string password);
     Task<int> GetUserDataCountAsync(string userId);
+
+    /// <summary>
+    /// Exclusão administrativa: apaga a conta inteira sem pedir a senha do usuário, pelo mesmo
+    /// núcleo da exclusão pelo perfil, e devolve a quantidade apagada por coleção. Quem chama é
+    /// responsável por conferir antes se a conta pode ser excluída.
+    /// </summary>
+    Task<AccountDeletionResult> DeleteUserAccountAsAdminAsync(string userId);
+}
+
+/// <summary>
+/// Resultado de uma exclusão de conta: quantidade de documentos apagados em cada coleção de
+/// <see cref="UserDataCollections.All"/>, na ordem de exclusão. O próprio usuário não entra na
+/// contagem.
+/// </summary>
+public sealed record AccountDeletionResult(IReadOnlyList<UserDataCollectionCount> DeletedCounts)
+{
+    public long TotalDeleted => DeletedCounts.Sum(c => c.Count);
 }
 
 public class AccountDeletionService : IAccountDeletionService
@@ -32,11 +49,8 @@ public class AccountDeletionService : IAccountDeletionService
     public async Task<int> GetUserDataCountAsync(string userId)
     {
         // Soma, contando no banco, os documentos do usuário em todas as coleções que a exclusão apaga
-        long total = 0;
-        foreach (var collection in UserDataCollections.All)
-        {
-            total += await collection.CountByUserIdAsync(_unitOfWork, userId);
-        }
+        var counts = await UserDataCollections.CountPerCollectionAsync(_unitOfWork, userId);
+        var total = counts.Sum(c => c.Count);
 
         return (int)Math.Min(total, int.MaxValue);
     }
@@ -56,22 +70,7 @@ public class AccountDeletionService : IAccountDeletionService
 
         try
         {
-            // Antes de apagar as conexões bancárias, tenta revogar o consentimento no Banco MCP
-            await RevokeBankConsentsAsync(userId, user);
-            await LogExternalSubscriptionAsync(userId);
-
-            // Exclui os dados do usuário em todas as coleções da lista única, na ordem definida,
-            // com queries filtradas por userId (sem carregar documentos em memória). Se uma etapa
-            // falhar, o usuário não é apagado e a exclusão pode ser repetida até concluir.
-            foreach (var collection in UserDataCollections.All)
-            {
-                await collection.DeleteByUserIdAsync(_unitOfWork, userId);
-            }
-
-            // O usuário é apagado por último, depois de todos os seus dados
-            await _unitOfWork.Users.DeleteAsync(userId);
-            await _unitOfWork.SaveChangesAsync();
-
+            await DeleteAccountCoreAsync(userId, user);
             return true;
         }
         catch (Exception ex)
@@ -79,6 +78,56 @@ public class AccountDeletionService : IAccountDeletionService
             _logger.LogError(ex, "Erro ao deletar conta do usuário {UserId}", userId);
             throw new Exception("Erro ao deletar conta. Por favor, tente novamente.", ex);
         }
+    }
+
+    public async Task<AccountDeletionResult> DeleteUserAccountAsAdminAsync(string userId)
+    {
+        var user = await _unitOfWork.Users.GetByIdAsync(userId);
+        if (user == null)
+        {
+            throw new KeyNotFoundException("Usuário não encontrado");
+        }
+
+        try
+        {
+            return await DeleteAccountCoreAsync(userId, user);
+        }
+        catch (Exception ex)
+        {
+            // A exceção original segue para quem chamou, que registra só o tipo do erro no pedido
+            _logger.LogError(ex, "Exclusão administrativa: erro ao excluir a conta. UserId: {UserId}", userId);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Núcleo comum das exclusões pelo perfil e administrativa: revoga o consentimento bancário,
+    /// registra a assinatura externa, apaga as coleções da lista única, na ordem definida, e o
+    /// usuário por último.
+    /// </summary>
+    private async Task<AccountDeletionResult> DeleteAccountCoreAsync(string userId, User user)
+    {
+        // Antes de apagar as conexões bancárias, tenta revogar o consentimento no Banco MCP
+        await RevokeBankConsentsAsync(userId, user);
+        await LogExternalSubscriptionAsync(userId);
+
+        // Exclui os dados do usuário em todas as coleções da lista única, na ordem definida,
+        // com queries filtradas por userId (sem carregar documentos em memória). Cada coleção é
+        // contada no banco logo antes de ser apagada. Se uma etapa falhar, o usuário não é
+        // apagado e a exclusão pode ser repetida até concluir.
+        var deletedCounts = new List<UserDataCollectionCount>(UserDataCollections.All.Count);
+        foreach (var collection in UserDataCollections.All)
+        {
+            var count = await collection.CountByUserIdAsync(_unitOfWork, userId);
+            await collection.DeleteByUserIdAsync(_unitOfWork, userId);
+            deletedCounts.Add(new UserDataCollectionCount(collection.CollectionName, count));
+        }
+
+        // O usuário é apagado por último, depois de todos os seus dados
+        await _unitOfWork.Users.DeleteAsync(userId);
+        await _unitOfWork.SaveChangesAsync();
+
+        return new AccountDeletionResult(deletedCounts);
     }
 
     /// <summary>

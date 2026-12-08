@@ -4,7 +4,7 @@ using MoneyManager.Infrastructure.Data;
 
 namespace MoneyManager.Api.Administration.Services;
 
-public sealed class AdminAuditService
+public sealed class AdminAuditService : IAdminAuditRecorder
 {
     private readonly IMongoCollection<AdminAuditActionItemDto> _collection;
 

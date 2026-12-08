@@ -111,7 +111,9 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
     /// <c>deletionEligibleAt</c> só quando são do ciclo atual (a referência atual, o último acesso
     /// ou, sem presença, a do próprio ciclo, não é posterior a <c>cycleAccessAt</c>, como em
     /// <see cref="UserInactivityNotice.IsSameCycle"/>), e <c>inactivityRemindersDisabledAt</c> das
-    /// configurações.
+    /// configurações. Para a exclusão de contas inativas (especificação 015), sinaliza em
+    /// <c>noticeFromPreviousCycle</c> quando há lembrete ou aviso final de um ciclo anterior (a
+    /// pessoa voltou a acessar depois dele), sem devolver as datas antigas.
     /// </summary>
     public static List<BsonDocument> BuildUserActivityBaseStages(string? search)
     {
@@ -182,6 +184,18 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
                 { "reminderSentAt", CurrentCycleField("reminderSentAt") },
                 { "finalNoticeSentAt", CurrentCycleField("finalNoticeSentAt") },
                 { "deletionEligibleAt", CurrentCycleField("deletionEligibleAt") },
+                {
+                    "noticeFromPreviousCycle", new BsonDocument("$and", new BsonArray
+                    {
+                        IsDateField("$notice.cycleAccessAt"),
+                        new BsonDocument("$not", new BsonArray { "$noticeInCurrentCycle" }),
+                        new BsonDocument("$or", new BsonArray
+                        {
+                            IsDateField("$notice.reminderSentAt"),
+                            IsDateField("$notice.finalNoticeSentAt"),
+                        }),
+                    })
+                },
             }),
             new BsonDocument("$unset", new BsonArray { "presences", "userIdText", "notices", "settings", "notice", "noticeInCurrentCycle" }),
         ];
@@ -203,6 +217,10 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
             },
             { "as", asField },
         });
+
+    // Se o campo existe e é uma data (campo ausente tem tipo "missing")
+    private static BsonDocument IsDateField(string field)
+        => new("$eq", new BsonArray { new BsonDocument("$type", field), "date" });
 
     // Campo do controle de avisos só quando ele é do ciclo atual; senão o campo não existe
     private static BsonDocument CurrentCycleField(string field)
@@ -241,6 +259,8 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
             }));
         items.Add(new BsonDocument("$skip", skip));
         items.Add(new BsonDocument("$limit", limit));
+        // Pedido de exclusão mais recente (especificação 015), só para os itens da página
+        items.AddRange(BuildLatestDeletionRequestStages());
         total.Add(new BsonDocument("$count", "count"));
 
         var hasPresence = new BsonDocument("$not", new BsonArray { "$withoutPresence" });
@@ -265,6 +285,41 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
             { "summary", summary },
         });
     }
+
+    /// <summary>
+    /// Pedido de exclusão por inatividade mais recente do usuário, em <c>deletionRequest</c>: só
+    /// situação, datas, código do cancelamento e tipo do erro (nunca o motivo nem o admin). Fica
+    /// depois do <c>$limit</c> da página, para não consultar os pedidos de todos os usuários.
+    /// </summary>
+    public static IReadOnlyList<BsonDocument> BuildLatestDeletionRequestStages() =>
+    [
+        new BsonDocument("$lookup", new BsonDocument
+        {
+            { "from", InactiveAccountDeletionRequestRepository.CollectionName },
+            { "let", new BsonDocument("userId", new BsonDocument("$toString", "$_id")) },
+            {
+                "pipeline", new BsonArray
+                {
+                    new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$eq", new BsonArray { "$userId", "$$userId" }))),
+                    new BsonDocument("$sort", new BsonDocument("requestedAt", -1)),
+                    new BsonDocument("$limit", 1),
+                    new BsonDocument("$project", new BsonDocument
+                    {
+                        { "_id", 0 },
+                        { "status", 1 },
+                        { "requestedAt", 1 },
+                        { "finishedAt", 1 },
+                        { "cancelReason", 1 },
+                        { "errorType", 1 },
+                    }),
+                }
+            },
+            { "as", "deletionRequests" },
+        }),
+        new BsonDocument("$set", new BsonDocument(
+            "deletionRequest", new BsonDocument("$arrayElemAt", new BsonArray { "$deletionRequests", 0 }))),
+        new BsonDocument("$unset", "deletionRequests"),
+    ];
 
     /// <summary>
     /// Filtro da faixa sobre os documentos já com <c>presence</c> e <c>withoutPresence</c>. Os
@@ -316,6 +371,10 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
                 FinalNoticeSentAt = DateOrNull(document, "finalNoticeSentAt"),
                 DeletionEligibleAt = DateOrNull(document, "deletionEligibleAt"),
                 InactivityRemindersDisabledAt = DateOrNull(document, "inactivityRemindersDisabledAt"),
+                NoticeFromPreviousCycle = document.TryGetValue("noticeFromPreviousCycle", out var previous)
+                    && previous.IsBoolean
+                    && previous.AsBoolean,
+                LatestDeletionRequest = MapDeletionRequest(document),
             };
         }).ToList();
 
@@ -337,6 +396,25 @@ public class UserPresenceRepository : Repository<UserPresence>, IUserPresenceRep
                     Over60Days = summary["over60Days"].ToInt64(),
                     WithoutPresence = summary["withoutPresence"].ToInt64(),
                 },
+        };
+    }
+
+    private static UserActivityDeletionRequestRecord? MapDeletionRequest(BsonDocument document)
+    {
+        if (!document.TryGetValue("deletionRequest", out var value) || !value.IsBsonDocument)
+            return null;
+
+        var request = value.AsBsonDocument;
+        if (!Enum.TryParse<InactiveAccountDeletionRequestStatus>(StringOrNull(request, "status"), out var status))
+            return null;
+
+        return new UserActivityDeletionRequestRecord
+        {
+            Status = status,
+            RequestedAt = DateOrNull(request, "requestedAt") ?? DateTime.MinValue,
+            FinishedAt = DateOrNull(request, "finishedAt"),
+            CancelReason = StringOrNull(request, "cancelReason"),
+            ErrorType = StringOrNull(request, "errorType"),
         };
     }
 

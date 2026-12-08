@@ -150,7 +150,7 @@ app/
     email-templates/ ← e-mail templates (spec 013): list (type, subject, default/edited, last change and author)
       [type]/       ← subject + Markdown editor with clickable placeholders, debounced server preview (HTML in a sandboxed iframe and plain text), save errors kept beside the form, test send; 403 shown as "Somente Admin"
     subscriptions/
-    user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"; absence notice columns and "Aviso final enviado" range (spec 014)
+    user-activity/  ← user usage (spec 012): summary cards, range filter, name/e-mail search, server pagination; users without presence shown as "Sem registro desde DD/MM/AAAA"; absence notice columns and "Aviso final enviado" range (spec 014); "Exclusão" column with the inactive-account deletion eligibility and its reason, plus a "Ver dados" modal that fetches the per-collection counts only when opened and holds the "Excluir conta" confirmation (typed e-mail + reason); the row shows the latest deletion request and the list refreshes every 10 s while one is in progress (spec 015)
     assistant/
       layout.tsx    ← Dashboard / Configurações tabs (no chart import here)
       page.tsx      ← assistant Dashboard: period filter (7/30/90 days or custom, Brasília dates), KPIs vs previous period, alerts, charts, per-tool table, latest 👎 with comment (links to the detail)
@@ -175,7 +175,7 @@ lib/
 types/
   email-template.ts ← mirrors the DTOs of /api/admin/email-templates
   subscription.ts
-  user-activity.ts  ← mirrors the DTOs of GET /api/admin/user-activity
+  user-activity.ts  ← mirrors the DTOs of GET /api/admin/user-activity, GET .../{userId}/deletion-info and POST .../{userId}/inactive-deletion
 ```
 
 ### 2.2 Component Architecture
@@ -271,7 +271,9 @@ Page component → admin-api.ts → /api/proxy → Admin API
    `status`, same message as before) for non-OK responses other than 401, so a page can react to a
    specific status — e.g. the assistant message detail explains a 403 to Viewer and a 404, and the
    orphan user-data cleanup in `financial-maintenance` shows "Somente Admin pode executar a limpeza"
-   on 403, and `assistant/settings` tells read-only roles that only Admin can change the assistant.
+   on 403, `assistant/settings` tells read-only roles that only Admin can change the assistant, and
+   the `user-activity` deletion detail shows "Usuário não encontrado" on 404 and turns a 403 on
+   "Excluir conta" into "Somente Admin".
 6. **Charts.** The Backoffice uses **recharts** only on the assistant Dashboard. Import it only from
    `components/assistant/assistant-charts.tsx`, which only `app/(secure)/assistant/page.tsx` uses,
    so the package stays out of the bundle of the other pages (do not import it in a layout). Other

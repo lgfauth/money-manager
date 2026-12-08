@@ -36,6 +36,7 @@ builder.Services.AddSingleton<IProcessLogHistoryReader>(sp => sp.GetRequiredServ
 builder.Services.AddControllers();
 builder.Services.AddSingleton<AdminTokenService>();
 builder.Services.AddSingleton<AdminAuditService>();
+builder.Services.AddSingleton<IAdminAuditRecorder>(sp => sp.GetRequiredService<AdminAuditService>());
 builder.Services.AddSingleton<MoneyManager.Api.Administration.Services.LegalDocumentService>();
 builder.Services.AddSingleton<MoneyManager.Api.Administration.Services.DocumentSeeder>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -67,6 +68,8 @@ builder.Services.AddScoped<IValidator<AssistantAdminMessageListRequestDto>, Assi
 // Uso dos usuários (especificação 012): presença, faixas de inatividade e resumo
 builder.Services.AddScoped<IUserActivityAdminService, UserActivityAdminService>();
 builder.Services.AddScoped<IValidator<UserActivityListRequestDto>, UserActivityListRequestValidator>();
+builder.Services.AddScoped<IInactiveAccountDeletionAdminService, InactiveAccountDeletionAdminService>();
+builder.Services.AddScoped<IValidator<InactiveAccountDeletionRequestDto>, InactiveAccountDeletionRequestValidator>();
 // Templates de e-mail (especificação 013): edição, pré-visualização e envio de teste pela fila
 builder.Services.AddScoped<IEmailOutboxService, EmailOutboxService>();
 builder.Services.AddScoped<IEmailTemplateAdminService, EmailTemplateAdminService>();

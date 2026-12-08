@@ -33,8 +33,31 @@ Accept: application/json
 
 ###
 
+# Exclusão de contas inativas (especificação 015): situação pela regra, documentos por coleção e
+# conexões bancárias ativas de um usuário. Qualquer papel; 404 para usuário inexistente ou excluído.
+GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity/cole-aqui-o-id-do-usuario/deletion-info
+Authorization: Bearer {{adminToken}}
+Accept: application/json
+
+###
+
+# Pedido de exclusão de conta inativa (só Admin): o Worker executa em seguida. 400 para conta não
+# elegível (com o código da regra), e-mail diferente ou motivo com menos de 10 caracteres; 404 para
+# usuário inexistente. Um segundo pedido com outro ativo devolve o mesmo, com alreadyQueued = true.
+POST {{MoneyManager.Api.Administration_HostAddress}}/api/admin/user-activity/cole-aqui-o-id-do-usuario/inactive-deletion
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "confirmEmail": "email-do-usuario@exemplo.com",
+  "reason": "Conta inativa avisada e com prazo vencido"
+}
+
+###
+
 # Templates de e-mail (especificação 013). Tipos: EmailConfirmation, PasswordReset,
-# PasswordChanged, EmailChangedNotice, InactivityReminder e InactivityFinalNotice (014). Leitura e pré-visualização: qualquer papel;
+# PasswordChanged, EmailChangedNotice, InactivityReminder, InactivityFinalNotice (014) e InactiveAccountDeleted (015).
+# Leitura e pré-visualização: qualquer papel;
 # edição e envio de teste: admin.
 
 GET {{MoneyManager.Api.Administration_HostAddress}}/api/admin/email-templates

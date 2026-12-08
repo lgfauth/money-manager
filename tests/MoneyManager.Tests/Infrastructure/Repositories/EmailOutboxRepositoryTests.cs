@@ -87,13 +87,21 @@ public class EmailOutboxRepositoryTests
     public void BuildSentUpdate_ShouldMarkSentAndEraseThePlaceholders()
     {
         // Act
-        var update = Render(EmailOutboxRepository.BuildSentUpdate(Now));
+        var pipeline = RenderPipeline(EmailOutboxRepository.BuildSentUpdate(Now));
 
-        // Assert — os valores e os cabeçalhos (link com token) saem do documento
-        Assert.Equal(new BsonDocument { { "status", "Sent" }, { "sentAt", Now }, { "updatedAt", Now } }, update["$set"].AsBsonDocument);
+        // Assert — os valores e os cabeçalhos (link com token) saem do documento; o endereço sai
+        // só do item sem dono
+        Assert.Equal(2, pipeline.Count);
+        Assert.Equal(new BsonDocument
+        {
+            { "status", "Sent" },
+            { "sentAt", Now },
+            { "updatedAt", Now },
+            { "toEmail", EmailOutboxRepository.BuildKeepRecipientOnlyWithOwnerExpression() },
+        }, pipeline[0]["$set"].AsBsonDocument);
         Assert.Equal(
-            new BsonDocument { { "placeholders", 1 }, { "headers", 1 }, { "sendingStartedAt", 1 }, { "failureReason", 1 } },
-            update["$unset"].AsBsonDocument);
+            new BsonArray { "placeholders", "headers", "sendingStartedAt", "failureReason" },
+            pipeline[1]["$unset"].AsBsonArray);
     }
 
     [Fact]
@@ -117,16 +125,33 @@ public class EmailOutboxRepositoryTests
     public void BuildFailedUpdate_ShouldMarkFailedAndEraseThePlaceholders()
     {
         // Act
-        var update = Render(EmailOutboxRepository.BuildFailedUpdate("Resend respondeu 422", Now));
+        var pipeline = RenderPipeline(EmailOutboxRepository.BuildFailedUpdate("Resend respondeu 422", Now));
 
-        // Assert
+        // Assert — o motivo vai como literal (nunca lido como campo)
+        Assert.Equal(2, pipeline.Count);
         Assert.Equal(new BsonDocument
         {
             { "status", "Failed" },
-            { "failureReason", "Resend respondeu 422" },
+            { "failureReason", new BsonDocument("$literal", "Resend respondeu 422") },
             { "updatedAt", Now },
-        }, update["$set"].AsBsonDocument);
-        Assert.Equal(new BsonDocument { { "placeholders", 1 }, { "headers", 1 }, { "sendingStartedAt", 1 } }, update["$unset"].AsBsonDocument);
+            { "toEmail", EmailOutboxRepository.BuildKeepRecipientOnlyWithOwnerExpression() },
+        }, pipeline[0]["$set"].AsBsonDocument);
+        Assert.Equal(new BsonArray { "placeholders", "headers", "sendingStartedAt" }, pipeline[1]["$unset"].AsBsonArray);
+    }
+
+    [Fact]
+    public void BuildKeepRecipientOnlyWithOwnerExpression_ShouldKeepTheAddressOnlyWithNonEmptyUserId()
+    {
+        // Act
+        var expression = EmailOutboxRepository.BuildKeepRecipientOnlyWithOwnerExpression();
+
+        // Assert — userId ausente, nulo ou vazio: o campo é removido ($$REMOVE), não fica nulo
+        Assert.Equal(
+            BsonDocument.Parse(@"{ $cond: [
+                { $and: [ { $eq: [{ $type: '$userId' }, 'string'] }, { $ne: ['$userId', ''] } ] },
+                '$toEmail',
+                '$$REMOVE' ] }"),
+            expression);
     }
 
     [Fact]
@@ -209,4 +234,6 @@ public class EmailOutboxRepositoryTests
     private static BsonDocument Render(FilterDefinition<EmailOutboxItem> filter) => filter.Render(RenderArgs());
 
     private static BsonDocument Render(UpdateDefinition<EmailOutboxItem> update) => update.Render(RenderArgs()).AsBsonDocument;
+
+    private static BsonArray RenderPipeline(UpdateDefinition<EmailOutboxItem> update) => update.Render(RenderArgs()).AsBsonArray;
 }

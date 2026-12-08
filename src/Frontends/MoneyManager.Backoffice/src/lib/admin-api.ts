@@ -9,7 +9,13 @@ import type {
   EmailTemplateUpdateRequestDto,
 } from "@/types/email-template";
 import type { AdminUserSubscriptionDto } from "@/types/subscription";
-import type { UserActivityFilters, UserActivityListResponseDto } from "@/types/user-activity";
+import type {
+  InactiveAccountDeletionInfoDto,
+  InactiveAccountDeletionRequestDto,
+  InactiveAccountDeletionRequestResponseDto,
+  UserActivityFilters,
+  UserActivityListResponseDto,
+} from "@/types/user-activity";
 
 const rawApiUrl = process.env.NEXT_PUBLIC_ADMIN_API_URL?.trim();
 const API_URL = rawApiUrl && !rawApiUrl.includes("__NEXT_PUBLIC_ADMIN_API_URL_PLACEHOLDER__")
@@ -516,6 +522,26 @@ export async function getUserActivity(
   const search = filters.search?.trim();
   if (search) params.set("search", search);
   return request<UserActivityListResponseDto>(`/api/admin/user-activity?${params.toString()}`);
+}
+
+// Elegibilidade para a exclusão por inatividade, documentos por coleção e conexão bancária ativa
+// (qualquer papel; 404 se o usuário não existe ou foi excluído).
+export async function getUserDeletionInfo(userId: string): Promise<InactiveAccountDeletionInfoDto> {
+  return request<InactiveAccountDeletionInfoDto>(
+    `/api/admin/user-activity/${encodeURIComponent(userId)}/deletion-info`,
+  );
+}
+
+// Pede a exclusão de uma conta inativa; o Worker executa em seguida (só Admin; 400 com `code` para
+// conta não elegível ou e-mail diferente, 404 para usuário inexistente).
+export async function requestInactiveAccountDeletion(
+  userId: string,
+  body: InactiveAccountDeletionRequestDto,
+): Promise<InactiveAccountDeletionRequestResponseDto> {
+  return postJson<InactiveAccountDeletionRequestResponseDto, InactiveAccountDeletionRequestDto>(
+    `/api/admin/user-activity/${encodeURIComponent(userId)}/inactive-deletion`,
+    body,
+  );
 }
 
 // ── Templates de e-mail ───────────────────────────────────────────────────────

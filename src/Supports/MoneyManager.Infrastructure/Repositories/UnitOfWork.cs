@@ -38,6 +38,7 @@ public class UnitOfWork : IUnitOfWork
     private IEmailTemplateRepository? _emailTemplateRepository;
     private IUserTokenRepository? _userTokenRepository;
     private IUserInactivityNoticeRepository? _userInactivityNoticeRepository;
+    private IInactiveAccountDeletionRequestRepository? _inactiveAccountDeletionRequestRepository;
 
     public UnitOfWork(MongoContext context)
     {
@@ -74,6 +75,7 @@ public class UnitOfWork : IUnitOfWork
     public IEmailTemplateRepository EmailTemplates => _emailTemplateRepository ??= new EmailTemplateRepository(_context);
     public IUserTokenRepository UserTokens => _userTokenRepository ??= new UserTokenRepository(_context);
     public IUserInactivityNoticeRepository UserInactivityNotices => _userInactivityNoticeRepository ??= new UserInactivityNoticeRepository(_context);
+    public IInactiveAccountDeletionRequestRepository InactiveAccountDeletionRequests => _inactiveAccountDeletionRequestRepository ??= new InactiveAccountDeletionRequestRepository(_context);
 
     public async Task<int> SaveChangesAsync()
     {

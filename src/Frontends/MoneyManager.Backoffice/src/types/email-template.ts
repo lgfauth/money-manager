@@ -6,7 +6,8 @@ export type EmailType =
   | "PasswordChanged"
   | "EmailChangedNotice"
   | "InactivityReminder"
-  | "InactivityFinalNotice";
+  | "InactivityFinalNotice"
+  | "InactiveAccountDeleted";
 
 // Placeholders vêm sem as chaves (ex.: "link" para {{link}})
 export interface EmailTemplateSummaryDto {

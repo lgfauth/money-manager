@@ -90,6 +90,29 @@ public sealed class UserActivityAdminRecord
 
     /// <summary>Desde quando os lembretes de ausência estão desativados; vazio se estão ativos.</summary>
     public DateTime? InactivityRemindersDisabledAt { get; init; }
+
+    /// <summary>
+    /// Se há lembrete ou aviso final de um ciclo anterior, ou seja, a pessoa voltou a acessar depois
+    /// dele (as datas antigas não são devolvidas).
+    /// </summary>
+    public bool NoticeFromPreviousCycle { get; init; }
+
+    /// <summary>Pedido de exclusão por inatividade mais recente do usuário (especificação 015); nulo se não houver.</summary>
+    public UserActivityDeletionRequestRecord? LatestDeletionRequest { get; init; }
+}
+
+/// <summary>Situação do pedido de exclusão mais recente de um usuário, sem o motivo do admin.</summary>
+public sealed class UserActivityDeletionRequestRecord
+{
+    public InactiveAccountDeletionRequestStatus Status { get; init; }
+    public DateTime RequestedAt { get; init; }
+    public DateTime? FinishedAt { get; init; }
+
+    /// <summary>Código da regra que cancelou o pedido.</summary>
+    public string? CancelReason { get; init; }
+
+    /// <summary>Tipo do erro que fez o pedido falhar.</summary>
+    public string? ErrorType { get; init; }
 }
 
 /// <summary>Contagens do resumo da página de uso.</summary>

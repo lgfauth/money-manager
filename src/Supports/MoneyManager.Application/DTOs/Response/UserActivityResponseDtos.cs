@@ -42,6 +42,34 @@ public class UserActivityItemResponseDto
 
     /// <summary>Desde quando a pessoa desativou os lembretes de ausência; vazio se estão ativos.</summary>
     public DateTime? InactivityRemindersDisabledAt { get; set; }
+
+    /// <summary>
+    /// Situação para a exclusão por inatividade (especificação 015), no momento da consulta:
+    /// <c>Eligible</c>, <c>PremiumActive</c>, <c>ReturnedAfterNotice</c>, <c>FinalNoticeNotSent</c>
+    /// ou <c>GracePeriodNotOver</c> (com a data em <see cref="DeletionEligibleAt"/>).
+    /// </summary>
+    public string DeletionEligibility { get; set; } = string.Empty;
+
+    /// <summary>Pedido de exclusão mais recente do usuário; nulo se nunca houve.</summary>
+    public UserActivityDeletionRequestStatusResponseDto? DeletionRequestStatus { get; set; }
+}
+
+/// <summary>
+/// Situação do pedido de exclusão por inatividade mais recente (especificação 015): em andamento
+/// (<c>Pending</c> ou <c>Processing</c>), <c>Completed</c>, <c>Cancelled</c> (com o código da regra) ou
+/// <c>Failed</c> (com o tipo do erro). Sem o motivo informado pelo admin.
+/// </summary>
+public class UserActivityDeletionRequestStatusResponseDto
+{
+    public string Status { get; set; } = string.Empty;
+    public DateTime RequestedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+
+    /// <summary>Código da regra que cancelou o pedido (ex.: <c>ReturnedAfterNotice</c>).</summary>
+    public string? CancelReason { get; set; }
+
+    /// <summary>Tipo do erro que fez o pedido falhar.</summary>
+    public string? ErrorType { get; set; }
 }
 
 /// <summary>Resumo da página de uso; considera a busca, mas não a faixa.</summary>

@@ -342,6 +342,189 @@ public class UserActivityAdminServiceTests
     }
 
     // Reproduz em memória a semântica do filtro no repositório
+    // --- Situação para a exclusão por inatividade (especificação 015) ---
+
+    [Theory]
+    [InlineData(-5, "Eligible")]
+    [InlineData(0, "Eligible")]
+    [InlineData(3, "GracePeriodNotOver")]
+    public async Task GetUserActivityAsync_WithFinalNoticeInCycle_ShouldMapEligibilityByDeletionDate(
+        int deletionInDays, string expected)
+    {
+        // Arrange
+        ArrangePage(Page(WithNotice("u1", finalNoticeSentAt: NowUtc.AddDays(-20), deletionEligibleAt: NowUtc.AddDays(deletionInDays))));
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(result.Items).DeletionEligibility);
+    }
+
+    [Fact]
+    public async Task GetUserActivityAsync_WithoutFinalNotice_ShouldMapFinalNoticeNotSent()
+    {
+        // Arrange
+        ArrangePage(Page(Record("u1", name: "ana")));
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        Assert.Equal("FinalNoticeNotSent", Assert.Single(result.Items).DeletionEligibility);
+    }
+
+    [Fact]
+    public async Task GetUserActivityAsync_WithLatestDeletionRequest_ShouldMapItsStatusWithoutTheReason()
+    {
+        // Arrange
+        var requestedAt = NowUtc.AddHours(-2);
+        var finishedAt = NowUtc.AddHours(-1);
+        var record = Record("u1", name: "ana");
+        ArrangePage(Page(new UserActivityAdminRecord
+        {
+            UserId = record.UserId,
+            Name = record.Name,
+            Email = record.Email,
+            UserCreatedAt = record.UserCreatedAt,
+            LatestDeletionRequest = new UserActivityDeletionRequestRecord
+            {
+                Status = InactiveAccountDeletionRequestStatus.Cancelled,
+                RequestedAt = requestedAt,
+                FinishedAt = finishedAt,
+                CancelReason = "ReturnedAfterNotice",
+            },
+        }, Record("u2", name: "bia")));
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        var items = result.Items.ToList();
+        var status = items[0].DeletionRequestStatus;
+        Assert.NotNull(status);
+        Assert.Equal("Cancelled", status!.Status);
+        Assert.Equal(requestedAt, status.RequestedAt);
+        Assert.Equal(finishedAt, status.FinishedAt);
+        Assert.Equal("ReturnedAfterNotice", status.CancelReason);
+        Assert.Null(status.ErrorType);
+        Assert.Null(items[1].DeletionRequestStatus);
+    }
+
+    [Fact]
+    public async Task GetUserActivityAsync_WithNoticeFromPreviousCycle_ShouldMapReturnedAfterNotice()
+    {
+        // Arrange — o pipeline já removeu as datas antigas e só sinaliza o aviso anterior
+        ArrangePage(Page(new UserActivityAdminRecord
+        {
+            UserId = "u1",
+            Name = "ana",
+            Presence = new UserPresence { UserId = "u1", LastAccessAt = NowUtc.AddDays(-1) },
+            NoticeFromPreviousCycle = true,
+        }));
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        Assert.Equal("ReturnedAfterNotice", Assert.Single(result.Items).DeletionEligibility);
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Trial, "PremiumActive")]
+    [InlineData(SubscriptionStatus.Active, "PremiumActive")]
+    [InlineData(SubscriptionStatus.PastDue, "PremiumActive")]
+    [InlineData(SubscriptionStatus.Expired, "Eligible")]
+    [InlineData(SubscriptionStatus.Cancelled, "Eligible")]
+    public async Task GetUserActivityAsync_WithPremiumSubscription_ShouldBlockOnlyWhileInForce(
+        SubscriptionStatus status, string expected)
+    {
+        // Arrange
+        ArrangePage(Page(WithNotice("u1", finalNoticeSentAt: NowUtc.AddDays(-20), deletionEligibleAt: NowUtc.AddDays(-5))));
+        _subscriptions.GetByUserIdAsync("u1").Returns(new Subscription { UserId = "u1", Plan = PlanType.Premium, Status = status });
+
+        // Act
+        var result = await _service.GetUserActivityAsync(new UserActivityListRequestDto());
+
+        // Assert
+        Assert.Equal(expected, Assert.Single(result.Items).DeletionEligibility);
+    }
+
+    public static TheoryData<string> DeletionScenarios() => new()
+    {
+        "eligible", "eligibleWithoutPresence", "grace", "noNotice", "reminderOnly", "returnedAfterFinal",
+        "returnedAfterReminder", "previousCycleWithoutDates", "finalWithoutDate", "premium",
+    };
+
+    [Theory]
+    [MemberData(nameof(DeletionScenarios))]
+    public void EvaluateDeletion_ShouldMatchTheDetailEndpointForTheSameUser(string scenario)
+    {
+        // Arrange — as mesmas entidades vistas pelo detalhe (regra sobre as entidades) e pela
+        // listagem (registro como o pipeline devolve: datas só do ciclo atual e o sinal do anterior)
+        var (presence, notice, subscription) = BuildScenario(scenario);
+        var reference = InactiveAccountDeletionPolicy.ResolveReference(presence, notice, NowUtc.AddDays(-300));
+        var sameCycle = notice is not null && reference is { } r && notice.IsSameCycle(r);
+        var record = new UserActivityAdminRecord
+        {
+            UserId = "u1",
+            Presence = presence,
+            ReminderSentAt = sameCycle ? notice!.ReminderSentAt : null,
+            FinalNoticeSentAt = sameCycle ? notice!.FinalNoticeSentAt : null,
+            DeletionEligibleAt = sameCycle ? notice!.DeletionEligibleAt : null,
+            NoticeFromPreviousCycle = notice is not null && !sameCycle
+                && (notice.ReminderSentAt.HasValue || notice.FinalNoticeSentAt.HasValue),
+        };
+        var user = new User { Id = "u1" };
+
+        // Act
+        var fromDetail = InactiveAccountDeletionPolicy.Evaluate(user, reference, notice, subscription, NowUtc);
+        var fromListing = UserActivityAdminService.EvaluateDeletion(record, subscription, NowUtc);
+
+        // Assert
+        Assert.Equal(fromDetail, fromListing);
+    }
+
+    private static (UserPresence? Presence, UserInactivityNotice? Notice, Subscription? Subscription) BuildScenario(string scenario)
+    {
+        var cycle = NowUtc.AddDays(-80);
+        UserPresence Presence(DateTime lastAccess) => new() { UserId = "u1", LastAccessAt = lastAccess };
+        UserInactivityNotice Notice(DateTime? reminder, DateTime? final, DateTime? deletion) => new()
+        {
+            UserId = "u1",
+            CycleAccessAt = cycle,
+            ReminderSentAt = reminder,
+            FinalNoticeSentAt = final,
+            DeletionEligibleAt = deletion,
+        };
+        var finalNotice = Notice(NowUtc.AddDays(-35), NowUtc.AddDays(-20), NowUtc.AddDays(-5));
+
+        return scenario switch
+        {
+            "eligible" => (Presence(cycle), finalNotice, null),
+            "eligibleWithoutPresence" => (null, finalNotice, null),
+            "grace" => (Presence(cycle), Notice(null, NowUtc.AddDays(-10), NowUtc.AddDays(5)), null),
+            "noNotice" => (Presence(cycle), null, null),
+            "reminderOnly" => (Presence(cycle), Notice(NowUtc.AddDays(-35), null, null), null),
+            "returnedAfterFinal" => (Presence(NowUtc.AddDays(-1)), finalNotice, null),
+            "returnedAfterReminder" => (Presence(NowUtc.AddDays(-1)), Notice(NowUtc.AddDays(-35), null, null), null),
+            "previousCycleWithoutDates" => (Presence(NowUtc.AddDays(-1)), Notice(null, null, null), null),
+            "finalWithoutDate" => (Presence(cycle), Notice(null, NowUtc.AddDays(-20), null), null),
+            "premium" => (Presence(cycle), finalNotice,
+                new Subscription { UserId = "u1", Plan = PlanType.Premium, Status = SubscriptionStatus.Active }),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+        };
+    }
+
+    private static UserActivityAdminRecord WithNotice(string userId, DateTime finalNoticeSentAt, DateTime deletionEligibleAt) => new()
+    {
+        UserId = userId,
+        Name = "ana",
+        Presence = new UserPresence { UserId = userId, LastAccessAt = NowUtc.AddDays(-80) },
+        FinalNoticeSentAt = finalNoticeSentAt,
+        DeletionEligibleAt = deletionEligibleAt,
+    };
+
     private static bool Matches(UserActivityAdminFilter filter, DateTime? lastAccess)
     {
         if (filter.OnlyWithoutPresence)

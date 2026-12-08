@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MoneyManager.Domain.Entities;
 using MoneyManager.Domain.Enums;
@@ -96,15 +97,21 @@ public class EmailOutboxRepository : Repository<EmailOutboxItem>, IEmailOutboxRe
     public static FilterDefinition<EmailOutboxItem> BuildStuckFilter(DateTime startedBeforeUtc)
         => F.Eq(i => i.Status, EmailOutboxStatus.Sending) & F.Lt(i => i.SendingStartedAt, startedBeforeUtc);
 
-    /// <summary>Enviado: registra a data, limpa o erro e apaga os placeholders e os cabeçalhos (link com token).</summary>
+    /// <summary>
+    /// Enviado: registra a data, limpa o erro e apaga os placeholders e os cabeçalhos (link com
+    /// token). Item sem dono (<c>userId</c> ausente, nulo ou vazio) também perde o endereço. É um
+    /// pipeline de atualização, para decidir sobre o endereço no mesmo update.
+    /// </summary>
     public static UpdateDefinition<EmailOutboxItem> BuildSentUpdate(DateTime sentAtUtc)
-        => U.Set(i => i.Status, EmailOutboxStatus.Sent)
-            .Set(i => i.SentAt, sentAtUtc)
-            .Set(i => i.UpdatedAt, sentAtUtc)
-            .Unset(i => i.Placeholders)
-            .Unset(i => i.Headers)
-            .Unset(i => i.SendingStartedAt)
-            .Unset(i => i.FailureReason);
+        => Pipeline(
+            new BsonDocument
+            {
+                { "status", EmailOutboxStatus.Sent.ToString() },
+                { "sentAt", new BsonDateTime(sentAtUtc) },
+                { "updatedAt", new BsonDateTime(sentAtUtc) },
+                { "toEmail", BuildKeepRecipientOnlyWithOwnerExpression() },
+            },
+            "placeholders", "headers", "sendingStartedAt", "failureReason");
 
     /// <summary>Nova tentativa: volta a Pending com a próxima data e o motivo do erro.</summary>
     public static UpdateDefinition<EmailOutboxItem> BuildRetryUpdate(DateTime nextAttemptAtUtc, string reason, DateTime nowUtc)
@@ -114,14 +121,45 @@ public class EmailOutboxRepository : Repository<EmailOutboxItem>, IEmailOutboxRe
             .Set(i => i.UpdatedAt, nowUtc)
             .Unset(i => i.SendingStartedAt);
 
-    /// <summary>Falha definitiva: guarda o motivo e apaga os placeholders e os cabeçalhos.</summary>
+    /// <summary>
+    /// Falha definitiva: guarda o motivo e apaga os placeholders e os cabeçalhos; item sem dono
+    /// também perde o endereço. Usado também na liberação de itens presos que esgotaram as tentativas.
+    /// </summary>
     public static UpdateDefinition<EmailOutboxItem> BuildFailedUpdate(string reason, DateTime nowUtc)
-        => U.Set(i => i.Status, EmailOutboxStatus.Failed)
-            .Set(i => i.FailureReason, reason)
-            .Set(i => i.UpdatedAt, nowUtc)
-            .Unset(i => i.Placeholders)
-            .Unset(i => i.Headers)
-            .Unset(i => i.SendingStartedAt);
+        => Pipeline(
+            new BsonDocument
+            {
+                { "status", EmailOutboxStatus.Failed.ToString() },
+                // $literal: o motivo é texto, nunca uma referência a campo
+                { "failureReason", new BsonDocument("$literal", reason) },
+                { "updatedAt", new BsonDateTime(nowUtc) },
+                { "toEmail", BuildKeepRecipientOnlyWithOwnerExpression() },
+            },
+            "placeholders", "headers", "sendingStartedAt");
+
+    /// <summary>
+    /// Expressão do endereço ao encerrar o item: mantido quando há <c>userId</c> em texto não vazio
+    /// (o item é apagado com a conta); removido do documento quando não há.
+    /// </summary>
+    public static BsonDocument BuildKeepRecipientOnlyWithOwnerExpression()
+        => new("$cond", new BsonArray
+        {
+            new BsonDocument("$and", new BsonArray
+            {
+                new BsonDocument("$eq", new BsonArray { new BsonDocument("$type", "$userId"), "string" }),
+                new BsonDocument("$ne", new BsonArray { "$userId", "" }),
+            }),
+            "$toEmail",
+            "$$REMOVE",
+        });
+
+    // Pipeline de atualização com um $set e um $unset
+    private static UpdateDefinition<EmailOutboxItem> Pipeline(BsonDocument set, params string[] unset)
+        => U.Pipeline(PipelineDefinition<EmailOutboxItem, EmailOutboxItem>.Create(new[]
+        {
+            new BsonDocument("$set", set),
+            new BsonDocument("$unset", new BsonArray(unset)),
+        }));
 
     /// <summary>Devolução sem envio: volta a Pending já vencido e desconta a tentativa da reserva.</summary>
     public static UpdateDefinition<EmailOutboxItem> BuildReturnToQueueUpdate(DateTime nowUtc)
