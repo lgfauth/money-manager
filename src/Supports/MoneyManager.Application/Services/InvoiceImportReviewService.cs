@@ -5,8 +5,8 @@ using MoneyManager.Domain.Interfaces;
 namespace MoneyManager.Application.Services;
 
 /// <summary>
-/// Transforma o resultado da IA nos dados de revisão da importação: resolve datas, aplica as regras
-/// de fatura fechada, "nada no futuro" e 60 dias, confere fechamento/vencimento com o cadastro do
+/// Transforma o resultado da IA (ou do OFX convertido) nos dados de revisão da importação: resolve datas, aplica
+/// as regras de fatura fechada (OFX aceita fechamento futuro, com alerta), "nada no futuro" e 60 dias, confere fechamento/vencimento com o cadastro do
 /// cartão, agrupa e pré-seleciona titulares e associa categorias. Usado pelo Worker e,
 /// na confirmação, para revalidar itens e cartão contra o cadastro atual.
 /// </summary>
@@ -73,6 +73,9 @@ public class InvoiceImportReviewService : IInvoiceImportReviewService
         "Nenhum lançamento foi encontrado na fatura. Verifique o arquivo e envie novamente.";
     public const string UnknownReferenceMonthMessage =
         "Não foi possível identificar o mês da fatura (fechamento ou vencimento). Envie a fatura completa novamente.";
+
+    public const string HolderNotInformedMessage =
+        "O arquivo OFX não informa de quem é cada compra. Se a fatura tiver cartão adicional, os gastos dele aparecem junto com os seus; desmarque o que não for seu.";
 
     /// <summary>Nome do grupo de itens sem titular quando a fatura também tem itens com titular.</summary>
     public const string UnidentifiedHolderName = "Titular não identificado";
@@ -168,9 +171,20 @@ public class InvoiceImportReviewService : IInvoiceImportReviewService
             });
         }
 
-        // 2. Fatura fechada: fechamento até hoje
+        // 2. Fatura fechada: fechamento até hoje. O OFX pode ser exportado antes do fechamento sem intenção de
+        //    gastar mais: segue com alerta, e itens posteriores a hoje continuam bloqueados pela regra de item
         if (closingDate > todayDate)
-            return InvoiceImportReviewResult.Failure(NotClosedMessage);
+        {
+            if (!analysis.IsOfx)
+                return InvoiceImportReviewResult.Failure(NotClosedMessage);
+
+            warnings.Add(new InvoiceImportWarning
+            {
+                Code = InvoiceImportWarningCode.InvoiceNotClosed,
+                Message = $"A fatura fecha em {closingDate:dd/MM}. Compras feitas depois da exportação não estão no arquivo e podem ser importadas depois do fechamento.",
+                IsBlocking = false
+            });
+        }
 
         if (analysis.Items.Count == 0)
             return InvoiceImportReviewResult.Failure(NoItemsMessage);
@@ -198,6 +212,16 @@ public class InvoiceImportReviewService : IInvoiceImportReviewService
             Message = issue,
             IsBlocking = false
         }));
+
+        if (analysis.IsOfx)
+        {
+            warnings.Add(new InvoiceImportWarning
+            {
+                Code = InvoiceImportWarningCode.HolderNotInformed,
+                Message = HolderNotInformedMessage,
+                IsBlocking = false
+            });
+        }
 
         // 5. Itens
         var categories = await GetExpenseCategoriesAsync(userId);

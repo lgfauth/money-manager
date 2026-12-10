@@ -93,8 +93,9 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.Configure<ImageNormalizationOptions>(builder.Configuration.GetSection(ImageNormalizationOptions.SectionName));
 builder.Services.AddSingleton<IImageNormalizationService, SkiaImageNormalizationService>();
 builder.Services.AddSingleton<ISpreadsheetTextExtractor, MoneyManager.Infrastructure.Services.Spreadsheets.XlsxTextExtractor>();
-// Leitura de extrato OFX (importação de extrato de conta): sem IA, sem pacote externo
+// Leitura de OFX (importação de extrato de conta e de fatura de cartão): sem IA, sem pacote externo
 builder.Services.AddSingleton<IOfxStatementReader, MoneyManager.Infrastructure.Services.Statements.OfxStatementReader>();
+builder.Services.AddSingleton<IOfxCreditCardStatementReader, MoneyManager.Infrastructure.Services.Statements.OfxCreditCardStatementReader>();
 
 // Leitura de comprovante pela IA (Anthropic): cliente do SDK registrado em um só ponto
 // (100 segundos, o tempo limite padrão do HttpClient)

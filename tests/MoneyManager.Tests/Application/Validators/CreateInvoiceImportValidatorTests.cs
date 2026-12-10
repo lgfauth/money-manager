@@ -153,7 +153,7 @@ public class CreateInvoiceImportValidatorTests
         var errors = await ErrorsOf(Request(Pdf(), Jpeg()));
 
         // Assert
-        Assert.Contains("Envie um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.", errors);
+        Assert.Contains(CreateInvoiceImportValidator.MixedTypesMessage, errors);
     }
 
     [Fact]
@@ -336,6 +336,115 @@ public class CreateInvoiceImportValidatorTests
 
         // Assert
         Assert.Contains("Envie apenas uma planilha por importação.", two);
-        Assert.Contains("Envie um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.", mixed);
+        Assert.Contains(CreateInvoiceImportValidator.MixedTypesMessage, mixed);
+    }
+
+    // --- OFX ---
+
+    internal static InvoiceImportUploadFileRequestDto Ofx(
+        string fileName = "Nubank_2026-12-10.ofx", string contentType = "application/x-ofx", long? size = null)
+    {
+        var text = "OFXHEADER:100\nDATA:OFXSGML\n\n<OFX><CREDITCARDMSGSRSV1></CREDITCARDMSGSRSV1></OFX>";
+        var content = System.Text.Encoding.ASCII.GetBytes(text);
+        if (size is { } s)
+        {
+            var padded = new byte[s];
+            content.CopyTo(padded, 0);
+            content = padded;
+        }
+
+        return new() { FileName = fileName, ContentType = contentType, Content = content };
+    }
+
+    [Theory]
+    [InlineData("application/x-ofx")]
+    [InlineData("application/octet-stream")]
+    [InlineData("text/plain")]
+    [InlineData("")]
+    [InlineData("application/vnd.ms-excel")]
+    public async Task Validate_WithOfxExtension_ShouldPassWhateverTheMime(string contentType)
+    {
+        // Act
+        var errors = await ErrorsOf(Request(Ofx(contentType: contentType)));
+
+        // Assert
+        Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData("fatura.txt", "text/plain")]
+    [InlineData("fatura", "application/octet-stream")]
+    public async Task Validate_WithOfxContentWithoutExtension_ShouldPass(string fileName, string contentType)
+    {
+        // Act
+        var request = Request(Ofx(fileName: fileName, contentType: contentType));
+
+        // Assert
+        Assert.Empty(await ErrorsOf(request));
+        Assert.Equal(InvoiceImportSourceType.Ofx, CreateInvoiceImportValidator.ResolveSourceType(request.Files[0]));
+    }
+
+    [Fact]
+    public async Task Validate_WithOfxExtensionButOtherContent_ShouldPassToBeRejectedByReader()
+    {
+        // Arrange — a extensão basta para o validador; o leitor recusa o conteúdo depois (400)
+        var file = new InvoiceImportUploadFileRequestDto
+        {
+            FileName = "fatura.ofx", ContentType = "application/octet-stream", Content = "qualquer coisa"u8.ToArray()
+        };
+
+        // Act & Assert
+        Assert.Empty(await ErrorsOf(Request(file)));
+        Assert.Equal(InvoiceImportSourceType.Ofx, CreateInvoiceImportValidator.ResolveSourceType(file));
+    }
+
+    [Fact]
+    public async Task Validate_WithTwoOfx_ShouldFail()
+    {
+        // Act
+        var errors = await ErrorsOf(Request(Ofx(), Ofx(fileName: "outra.ofx")));
+
+        // Assert
+        Assert.Contains("Envie apenas um arquivo OFX por importação.", errors);
+    }
+
+    [Fact]
+    public async Task Validate_MixingOfxWithPdfImageOrSpreadsheet_ShouldFail()
+    {
+        // Act
+        var withPdf = await ErrorsOf(Request(Ofx(), Pdf()));
+        var withImage = await ErrorsOf(Request(Ofx(), Jpeg()));
+        var withSpreadsheet = await ErrorsOf(Request(Xlsx(), Ofx()));
+
+        // Assert
+        Assert.Contains(CreateInvoiceImportValidator.MixedTypesMessage, withPdf);
+        Assert.Contains(CreateInvoiceImportValidator.MixedTypesMessage, withImage);
+        Assert.Contains(CreateInvoiceImportValidator.MixedTypesMessage, withSpreadsheet);
+    }
+
+    [Fact]
+    public async Task Validate_WithOfxOverFiveMegabytes_ShouldFail()
+    {
+        // Act
+        var errors = await ErrorsOf(Request(Ofx(size: CreateInvoiceImportValidator.MaxOfxBytes + 1)));
+
+        // Assert
+        Assert.Contains("O arquivo OFX excede o tamanho máximo de 5 MB.", errors);
+    }
+
+    [Fact]
+    public async Task Validate_WithTextFileThatIsNotOfx_ShouldBeUnsupported()
+    {
+        // Arrange
+        var file = new InvoiceImportUploadFileRequestDto
+        {
+            FileName = "fatura.txt", ContentType = "text/plain", Content = "Data;Valor"u8.ToArray()
+        };
+
+        // Act
+        var errors = await ErrorsOf(Request(file));
+
+        // Assert
+        Assert.Contains(CreateInvoiceImportValidator.UnsupportedTypeMessage, errors);
     }
 }

@@ -4,14 +4,15 @@ using Microsoft.AspNetCore.Mvc;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Application.Services;
 using MoneyManager.Application.Validators;
+using MoneyManager.Domain.Enums;
 using MoneyManager.Domain.Exceptions;
 using MoneyManager.Presentation.Extensions;
 
 namespace MoneyManager.Presentation.Controllers;
 
 /// <summary>
-/// Importação de fatura fechada de cartão por IA: upload (processado em segundo plano pelo Worker),
-/// acompanhamento, cartões elegíveis e descarte.
+/// Importação de fatura fechada de cartão: upload (PDF, imagens e planilha processados por IA em segundo plano
+/// pelo Worker; OFX lido na hora, sem IA), acompanhamento, cartões elegíveis, confirmação e descarte.
 /// </summary>
 [ApiController]
 [Route("api/credit-card-invoice-imports")]
@@ -58,7 +59,12 @@ public class CreditCardInvoiceImportsController : ControllerBase
         try
         {
             var result = await _service.CreateAsync(HttpContext.GetUserId(), request);
-            return Accepted($"/api/credit-card-invoice-imports/{result.Id}", result);
+            var location = $"/api/credit-card-invoice-imports/{result.Id}";
+
+            // Na fila do Worker (PDF, imagens e planilha): aceito, ainda sem revisão; OFX já nasce em revisão
+            return result.Status == nameof(InvoiceImportStatus.Queued)
+                ? Accepted(location, result)
+                : Created(location, result);
         }
         catch (KeyNotFoundException ex)
         {
@@ -67,6 +73,10 @@ public class CreditCardInvoiceImportsController : ControllerBase
         catch (InvoiceImportConflictException ex)
         {
             return this.ApiConflict(ex.Message);
+        }
+        catch (InvalidInvoiceFileException ex)
+        {
+            return this.ApiBadRequest(ex.Message);
         }
         catch (ImageNormalizationException ex)
         {

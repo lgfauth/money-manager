@@ -52,7 +52,7 @@ app/
     bank-connections/
     budgets/
     categories/
-    credit-cards/   ← cards, invoices and invoice-imports/ (AI invoice import: list of the 20 most recent, new = upload, [importId] = tracking, review/confirmation, result)
+    credit-cards/   ← cards, invoices and invoice-imports/ (invoice import — OFX read by the API on upload, PDF/images/`.xlsx` read by AI: list of the 20 most recent, new = upload, [importId] = tracking, review/confirmation, result)
     financial-health/
     reports/        ← financial reports (data from GET /api/reports/overview)
     report/         ← user feedback / bug report form
@@ -111,7 +111,7 @@ lib/
   password-reset.ts ← password recovery texts: reset link errors per code, the `auth` rate-limit message (`429` without body) and the login success param
   dates.ts          ← date-only values from the API (format, date input value, local today) — no time-zone conversion
   legacy-service-worker-cleanup.ts ← temporary removal of the old push service worker (/sw.js)
-  invoice-import.ts ← invoice import labels, route helper, active statuses, polling interval, date formatting
+  invoice-import.ts ← invoice import labels, route helper, active statuses, polling interval, date formatting, upload limits/messages and file classification (mirrors CreateInvoiceImportValidator: one OFX by the `.ofx` extension, one PDF, 1–10 images or one `.xlsx`, no mixing)
   statement-import.ts ← statement import routes, labels, upload limits/messages and file classification (mirrors CreateStatementImportValidator: one OFX, one PDF, 1–10 images or one `.xlsx`, no mixing; reuses the invoice classification for PDF/images/`.xlsx`), item warning texts, review groups and rules mirrored from the backend (93-day/future date, blocking warnings, draft state, confirm payload, `compareStatementBalance`) — guidance only, the API revalidates
   invoice-import-review.ts ← review rules mirrored from the backend (blocking warnings, 60-day/future date, card schedule tolerance, totals, confirm payload) — guidance only, the API revalidates. `documentComparisonTotal` picks the invoice total compared with the selected items: the printed totals of the chosen holders (`printedTotalAmount`), else the period total (`periodTotalAmount`), else the statement total
   money-privacy.ts  ← currency formatting / value masking helpers

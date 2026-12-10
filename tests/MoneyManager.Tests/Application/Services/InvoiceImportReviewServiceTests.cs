@@ -1025,4 +1025,158 @@ public class InvoiceImportReviewServiceTests
         // Act & Assert
         Assert.False(InvoiceImportReviewService.TryParseSpreadsheetAmount(cell, out _));
     }
+
+    // --- OFX (fatura convertida, sem IA) ---
+
+    private static OfxStatementTransaction OfxTx(int year, int month, int day, decimal amount, string description) =>
+        new(new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Utc), amount, description, null, amount < 0 ? "DEBIT" : "CREDIT");
+
+    private static InvoiceDocumentAnalysisResultDto Ofx(params OfxStatementTransaction[] transactions) =>
+        InvoiceImportOfxConverter.Convert(new OfxCreditCardStatement("NU PAGAMENTOS S.A.", null, null, transactions));
+
+    [Fact]
+    public async Task BuildReviewAsync_Ofx_ShouldUseLatestItemForReferenceMonthAndAddHolderNote()
+    {
+        // Arrange — cartão fecha dia 2; hoje é 09/11/2026
+        var analysis = Ofx(
+            OfxTx(2026, 10, 5, -50m, "Padaria"),
+            OfxTx(2026, 10, 28, -30m, "Farmácia"),
+            OfxTx(2026, 11, 1, -20m, "Mercado"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("2026-11", result.ReferenceMonth);
+        Assert.Equal(new DateTime(2026, 11, 2), result.Invoice!.ClosingDate);
+        Assert.True(result.Invoice.ClosingDateCalculated);
+        Assert.Equal("NU PAGAMENTOS S.A.", result.Invoice.Issuer);
+        Assert.Contains(result.Warnings, w => w.Code == InvoiceImportWarningCode.ClosingDateCalculated);
+        var holderNote = Assert.Single(result.Warnings, w => w.Code == InvoiceImportWarningCode.HolderNotInformed);
+        Assert.False(holderNote.IsBlocking);
+        Assert.Equal(InvoiceImportReviewService.HolderNotInformedMessage, holderNote.Message);
+        Assert.DoesNotContain(result.Warnings, w => w.Code == InvoiceImportWarningCode.InvoiceNotClosed);
+        Assert.Empty(result.Holders); // titular único implícito, sem escolha
+        Assert.Equal(3, result.Items.Count);
+        Assert.All(result.Items, i => Assert.True(i.IsSelectedByDefault));
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_OfxWithPurchaseOnClosingDay_ShouldKeepItInThatInvoice()
+    {
+        // Arrange — compra no próprio dia do fechamento (dia 2) fica na fatura que fecha nesse dia
+        var analysis = Ofx(OfxTx(2026, 10, 20, -50m, "Padaria"), OfxTx(2026, 11, 2, -20m, "Mercado"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("2026-11", result.ReferenceMonth);
+        Assert.Equal(new DateTime(2026, 11, 2), result.Invoice!.ClosingDate);
+        Assert.All(result.Items, i => Assert.DoesNotContain(InvoiceImportWarningCode.FutureDate, i.Warnings));
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_OfxWithFutureClosing_ShouldSucceedWithNotClosedWarning()
+    {
+        // Arrange — compra de 05/11 já é da fatura que fecha em 02/12, depois de hoje (09/11)
+        var analysis = Ofx(OfxTx(2026, 11, 5, -50m, "Padaria"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("2026-12", result.ReferenceMonth);
+        Assert.Equal(new DateTime(2026, 12, 2), result.Invoice!.ClosingDate);
+        var warning = Assert.Single(result.Warnings, w => w.Code == InvoiceImportWarningCode.InvoiceNotClosed);
+        Assert.False(warning.IsBlocking);
+        Assert.Contains("02/12", warning.Message);
+        var item = Assert.Single(result.Items);
+        Assert.Empty(item.Warnings);
+        Assert.True(item.IsSelectedByDefault);
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_OfxWithItemAfterToday_ShouldBlockOnlyThatItem()
+    {
+        // Arrange
+        var analysis = Ofx(OfxTx(2026, 11, 5, -50m, "Padaria"), OfxTx(2026, 11, 10, -20m, "Mercado"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Items[0].Warnings);
+        Assert.Contains(InvoiceImportWarningCode.FutureDate, result.Items[1].Warnings);
+        Assert.False(result.Items[1].IsSelectedByDefault);
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_NonOfxWithFutureCalculatedClosing_ShouldStillFail()
+    {
+        // Arrange — mesmos itens do caso OFX, mas vindos da IA (sem fechamento nem vencimento no documento)
+        var analysis = Ofx(OfxTx(2026, 11, 5, -50m, "Padaria")) with { IsOfx = false };
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.False(result.IsSuccess);
+        Assert.Equal(InvoiceImportReviewService.NotClosedMessage, result.FailureMessage);
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_NonOfx_ShouldNotAddHolderNote()
+    {
+        // Act
+        var result = await Build(StandardAnalysis(Item(D(2026, 10, 20))));
+
+        // Assert
+        Assert.DoesNotContain(result.Warnings, w => w.Code == InvoiceImportWarningCode.HolderNotInformed);
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_OfxInstallmentNotRegistered_ShouldBeDeselected()
+    {
+        // Arrange — parcela 9/10 datada no início do período, sem o parcelamento cadastrado
+        var analysis = Ofx(OfxTx(2026, 10, 3, -120.50m, "Pg *Anhanguera Educaci - Parcela 9/10"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        var item = Assert.Single(result.Items);
+        Assert.Equal("Pg *Anhanguera Educaci", item.Description);
+        Assert.Equal(9, item.InstallmentNumber);
+        Assert.Equal(10, item.TotalInstallments);
+        Assert.Contains(InvoiceImportWarningCode.PreviousInstallmentsNotRegistered, item.Warnings);
+        Assert.False(item.IsSelectedByDefault);
+    }
+
+    [Fact]
+    public async Task BuildReviewAsync_Ofx_ShouldSuggestCategoryFromPurchaseHistory()
+    {
+        // Arrange
+        var expense = new Category { Id = "cat-food", UserId = UserId, Name = "Alimentação", Type = CategoryType.Expense };
+        _categories.GetByUserIdAsync(UserId).Returns([expense]);
+        _transactions.GetByUserAsync(UserId).Returns([
+            new CreditCardTransaction
+            {
+                Id = "t1", UserId = UserId, CreditCardId = "card-9", Description = "PADARIA SÃO JOÃO",
+                CategoryId = "cat-food", PurchaseDate = new DateTime(2026, 9, 10)
+            }
+        ]);
+        var analysis = Ofx(OfxTx(2026, 10, 20, -15m, "Padaria São João"), OfxTx(2026, 10, 21, -40m, "Loja Nova"));
+
+        // Act
+        var result = await Build(analysis);
+
+        // Assert
+        Assert.Equal("cat-food", result.Items[0].CategoryId);
+        Assert.Null(result.Items[1].CategoryId);
+    }
 }

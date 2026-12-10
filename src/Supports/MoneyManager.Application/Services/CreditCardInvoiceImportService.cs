@@ -11,15 +11,19 @@ using MoneyManager.Domain.Interfaces;
 namespace MoneyManager.Application.Services;
 
 /// <summary>
-/// Importação de fatura pela API: cria o job (o Worker processa), consulta, lista e descarta.
-/// A validação dos arquivos é feita antes, no controller, com <see cref="CreateInvoiceImportValidator"/>.
+/// Importação de fatura pela API: cria o job (o Worker processa PDF, imagens e planilha; o OFX é lido na hora),
+/// consulta, lista e descarta. A validação dos arquivos é feita antes, no controller, com
+/// <see cref="CreateInvoiceImportValidator"/>.
 /// </summary>
 public interface ICreditCardInvoiceImportService
 {
     /// <summary>
-    /// Grava os arquivos e o job em <c>Queued</c>. Lança <see cref="KeyNotFoundException"/> se o cartão não
-    /// for do usuário e <see cref="InvoiceImportConflictException"/> se o cartão for sincronizado pelo
-    /// Open Finance ou já tiver uma importação em andamento.
+    /// PDF, imagens ou planilha: grava os arquivos e o job em <c>Queued</c>. OFX: lê o arquivo, monta a revisão e
+    /// grava o job já em <c>AwaitingReview</c>, sem gravar o arquivo e sem Worker; arquivo inválido, sem compras ou
+    /// estornos ou cuja revisão não possa ser montada lança <see cref="InvalidInvoiceFileException"/> sem criar job.
+    /// Lança <see cref="KeyNotFoundException"/> se o cartão não for do usuário e
+    /// <see cref="InvoiceImportConflictException"/> se o cartão for sincronizado pelo Open Finance ou já tiver uma
+    /// importação em andamento.
     /// </summary>
     Task<InvoiceImportCreatedResponseDto> CreateAsync(string userId, CreateInvoiceImportRequestDto request);
 
@@ -62,6 +66,10 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
         "Escolha de quais titulares os lançamentos serão importados.";
     public const string InvalidItemsMessage =
         "Alguns lançamentos selecionados precisam de correção antes da importação.";
+    public const string OfxOnlyPaymentsMessage =
+        "A fatura OFX não tem compras nem estornos, só pagamentos. Confira se exportou a fatura certa.";
+    public const string OfxWithoutDatesMessage =
+        "Os lançamentos do arquivo OFX não têm data, então não foi possível identificar o mês da fatura. Exporte a fatura novamente pelo banco.";
 
     // Datas da fatura são do calendário brasileiro
     private const string BrazilTimeZoneId = "E. South America Standard Time";
@@ -84,6 +92,7 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
     private readonly IInvoiceImportReviewService _review;
     private readonly IImageNormalizationService _imageNormalization;
     private readonly ISpreadsheetTextExtractor _spreadsheetExtractor;
+    private readonly IOfxCreditCardStatementReader _ofxReader;
     private readonly ICreditCardTransactionService _transactions;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CreditCardInvoiceImportService> _logger;
@@ -95,6 +104,7 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
         ICreditCardTransactionService transactions,
         IImageNormalizationService imageNormalization,
         ISpreadsheetTextExtractor spreadsheetExtractor,
+        IOfxCreditCardStatementReader ofxReader,
         TimeProvider timeProvider,
         ILogger<CreditCardInvoiceImportService> logger)
     {
@@ -104,6 +114,7 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
         _transactions = transactions;
         _imageNormalization = imageNormalization;
         _spreadsheetExtractor = spreadsheetExtractor;
+        _ofxReader = ofxReader;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -125,6 +136,9 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
 
         var sourceType = CreateInvoiceImportValidator.ResolveSourceType(request.Files[0])
                          ?? throw new InvalidOperationException(CreateInvoiceImportValidator.UnsupportedTypeMessage);
+
+        if (sourceType == InvoiceImportSourceType.Ofx)
+            return await CreateFromOfxAsync(userId, card, request.Files.Single());
 
         var now = DateTime.UtcNow;
         var job = new CreditCardInvoiceImport
@@ -179,6 +193,58 @@ public class CreditCardInvoiceImportService : ICreditCardInvoiceImportService
         _logger.LogInformation(
             "Importação de fatura {ImportId} criada para o usuário {UserId}: origem {SourceType}, {FileCount} arquivo(s), {TotalBytes} bytes",
             job.Id, userId, job.SourceType, job.FileCount, files.Sum(f => f.SizeBytes));
+
+        return new InvoiceImportCreatedResponseDto { Id = job.Id, Status = job.Status.ToString() };
+    }
+
+    /// <summary>
+    /// OFX: lido na própria requisição, sem IA, sem Worker e sem gravar o arquivo. A revisão é montada com as
+    /// regras do OFX (fechamento futuro aceito com alerta, nota de titulares) e o job nasce em <c>AwaitingReview</c>.
+    /// </summary>
+    private async Task<InvoiceImportCreatedResponseDto> CreateFromOfxAsync(
+        string userId, CreditCard card, InvoiceImportUploadFileRequestDto file)
+    {
+        var statement = _ofxReader.Read(file.Content);
+        var analysis = InvoiceImportOfxConverter.Convert(statement);
+        if (analysis.Items.Count == 0)
+            throw new InvalidInvoiceFileException(OfxOnlyPaymentsMessage);
+
+        var review = await _review.BuildReviewAsync(userId, card, analysis, GetBrazilToday());
+        if (!review.IsSuccess)
+        {
+            throw new InvalidInvoiceFileException(
+                review.FailureMessage == InvoiceImportReviewService.UnknownReferenceMonthMessage
+                    ? OfxWithoutDatesMessage
+                    : review.FailureMessage ?? OfxWithoutDatesMessage);
+        }
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var job = new CreditCardInvoiceImport
+        {
+            UserId = userId,
+            CreditCardId = card.Id,
+            Status = InvoiceImportStatus.AwaitingReview,
+            SourceType = InvoiceImportSourceType.Ofx,
+            FileCount = 1,
+            ReferenceMonth = review.ReferenceMonth,
+            Invoice = review.Invoice,
+            Holders = review.Holders,
+            Warnings = review.Warnings,
+            Items = review.Items,
+            ProcessingStartedAt = now,
+            ProcessedAt = now,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        await _unitOfWork.CreditCardInvoiceImports.AddAsync(job);
+
+        // Sem descrições, valores, nomes ou identificadores do arquivo no log
+        _logger.LogInformation(
+            "Importação de fatura {ImportId} criada para o usuário {UserId}: origem {SourceType}, {TransactionCount} lançamento(s) no arquivo, {ItemCount} item(ns), {BlockedCount} bloqueado(s), {AlreadyImportedCount} já importado(s)",
+            job.Id, userId, job.SourceType, statement.Transactions.Count, job.Items.Count,
+            job.Items.Count(i => i.Warnings.Any(InvoiceImportReviewService.IsBlocking)),
+            job.Items.Count(i => i.Warnings.Contains(InvoiceImportWarningCode.AlreadyImported)));
 
         return new InvoiceImportCreatedResponseDto { Id = job.Id, Status = job.Status.ToString() };
     }

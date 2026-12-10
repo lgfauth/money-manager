@@ -7,6 +7,7 @@ using MoneyManager.Application.Services;
 using MoneyManager.Application.Validators;
 using MoneyManager.Domain.Exceptions;
 using MoneyManager.Presentation.Controllers;
+using MoneyManager.Presentation.Models;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Xunit;
@@ -73,6 +74,52 @@ public class CreditCardInvoiceImportsControllerTests
             && r.Files[0].ContentType == "application/pdf"
             && r.Files[0].FileName == "fatura.pdf"
             && r.Files[0].SizeBytes > 0));
+    }
+
+    private static IFormFile OfxFile(string name = "Nubank_2026-11-10.ofx") =>
+        FormFile("application/octet-stream", "OFXHEADER:100\n\n<OFX></OFX>"u8.ToArray(), name);
+
+    [Fact]
+    public async Task Create_WithOfx_ShouldReturnCreatedAwaitingReview()
+    {
+        // Arrange
+        var created = new InvoiceImportCreatedResponseDto { Id = ImportId, Status = "AwaitingReview" };
+        _service.CreateAsync(UserId, Arg.Any<CreateInvoiceImportRequestDto>()).Returns(created);
+
+        // Act
+        var result = await _controller.Create(CardId, [OfxFile()]);
+
+        // Assert
+        var createdResult = Assert.IsType<CreatedResult>(result);
+        Assert.Equal(StatusCodes.Status201Created, createdResult.StatusCode);
+        Assert.Equal(created, createdResult.Value);
+        Assert.Equal($"/api/credit-card-invoice-imports/{ImportId}", createdResult.Location);
+    }
+
+    [Fact]
+    public async Task Create_WhenOfxIsInvalid_ShouldReturnBadRequestWithMessage()
+    {
+        // Arrange
+        _service.CreateAsync(UserId, Arg.Any<CreateInvoiceImportRequestDto>())
+            .ThrowsAsync(new InvalidInvoiceFileException(CreditCardInvoiceImportService.OfxOnlyPaymentsMessage));
+
+        // Act
+        var result = await _controller.Create(CardId, [OfxFile()]);
+
+        // Assert
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(CreditCardInvoiceImportService.OfxOnlyPaymentsMessage, Assert.IsType<ApiErrorResponse>(badRequest.Value).Message);
+    }
+
+    [Fact]
+    public async Task Create_WithTwoOfxFiles_ShouldReturnBadRequestWithoutCallingService()
+    {
+        // Act
+        var result = await _controller.Create(CardId, [OfxFile(), OfxFile("outra.ofx")]);
+
+        // Assert
+        Assert.IsType<BadRequestObjectResult>(result);
+        await _service.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<CreateInvoiceImportRequestDto>());
     }
 
     [Fact]

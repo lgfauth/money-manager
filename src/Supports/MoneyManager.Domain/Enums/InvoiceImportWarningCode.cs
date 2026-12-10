@@ -34,5 +34,9 @@ public enum InvoiceImportWarningCode
     /// <summary>Soma dos lançamentos de um titular diferente do total impresso para ele, após as releituras.</summary>
     HolderTotalMismatch,
     /// <summary>Soma de todos os lançamentos diferente do total de lançamentos do período, após as releituras.</summary>
-    PeriodTotalMismatch
+    PeriodTotalMismatch,
+    /// <summary>Arquivo sem titular por lançamento (OFX): gastos de cartões adicionais aparecem junto com os do titular.</summary>
+    HolderNotInformed,
+    /// <summary>Fatura exportada antes do fechamento (só OFX): compras posteriores à exportação ficam de fora.</summary>
+    InvoiceNotClosed
 }

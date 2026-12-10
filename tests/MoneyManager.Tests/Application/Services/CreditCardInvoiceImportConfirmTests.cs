@@ -72,6 +72,7 @@ public class CreditCardInvoiceImportConfirmTests
             _transactions,
             Substitute.For<IImageNormalizationService>(),
             Substitute.For<ISpreadsheetTextExtractor>(),
+            Substitute.For<IOfxCreditCardStatementReader>(),
             new FixedTimeProvider(new DateTimeOffset(2026, 11, 9, 15, 0, 0, TimeSpan.Zero)),
             Substitute.For<ILogger<CreditCardInvoiceImportService>>());
     }

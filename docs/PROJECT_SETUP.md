@@ -269,10 +269,10 @@ Rotas anônimas usadas pelo link do lembrete de ausência (token da finalidade `
 - `GET /api/reports/summary?month=2026-01` - Resumo do mês
 - `GET /api/reports/by-category?month=2026-01` - Despesas por categoria
 
-### Importação de fatura de cartão (IA)
+### Importação de fatura de cartão (IA ou OFX)
 
 - `GET /api/credit-card-invoice-imports/eligible-cards` - Cartões que aceitam importação (não sincronizados pelo Open Finance)
-- `POST /api/credit-card-invoice-imports` - Upload multipart (`creditCardId` + `files`: 1 PDF até 20 MB ou 1–10 imagens JPEG/PNG/WebP até 10 MB cada, normalizadas para JPEG ≤ 5 MB, ou 1 planilha `.xlsx` até 5 MB, convertida em texto); responde `202` com `id` e `status` e o Worker processa em segundo plano
+- `POST /api/credit-card-invoice-imports` - Upload multipart (`creditCardId` + `files`: 1 PDF até 20 MB ou 1–10 imagens JPEG/PNG/WebP até 10 MB cada, normalizadas para JPEG ≤ 5 MB, ou 1 planilha `.xlsx` até 5 MB, convertida em texto, ou 1 OFX até 5 MB, reconhecido pela extensão `.ofx` ou pelo conteúdo); PDF, imagens e planilha respondem `202` com `id` e `status` e o Worker processa em segundo plano; o OFX é lido na hora, sem IA e sem gravar o arquivo, e responde `201` já em `AwaitingReview` (`400` sem criar job para OFX inválido, de conta, sem lançamentos ou só com pagamentos)
 - `GET /api/credit-card-invoice-imports` - Importações recentes do usuário
 - `GET /api/credit-card-invoice-imports/{id}` - Status, dados da fatura, titulares, alertas e itens extraídos
 - `POST /api/credit-card-invoice-imports/{id}/confirm` - Confirma titulares e itens (editados) e cadastra as transações na fatura do mês importado (`409` se já confirmada, cartão sincronizado ou cadastro do cartão divergente; `400` para itens inválidos)
@@ -355,7 +355,7 @@ Segue Clean Architecture com as seguintes camadas:
 - ✅ Saúde financeira (metas, reserva, FIRE)
 - ✅ Open Finance (Pluggy via Banco MCP) para sincronizar contas e cartões
 - ✅ Análise de comprovantes por IA (Anthropic Claude)
-- ✅ Importação de fatura de cartão por IA (PDF, imagens ou planilha `.xlsx`), processada em segundo plano pelo Worker
+- ✅ Importação de fatura de cartão por IA (PDF, imagens ou planilha `.xlsx`), processada em segundo plano pelo Worker, ou em OFX, lida na hora sem IA
 - ✅ Assinatura premium (gateway EfiBank)
 - ✅ Validação com FluentValidation
 - ✅ Isolamento de dados por usuário

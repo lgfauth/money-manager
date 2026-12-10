@@ -10,7 +10,8 @@ export type InvoiceImportStatus =
   | "Confirmed"
   | "Discarded";
 
-export type InvoiceImportSourceType = "Pdf" | "Images" | "Spreadsheet";
+// "Ofx" é lido na própria API, sem IA: a importação já nasce em "AwaitingReview"
+export type InvoiceImportSourceType = "Pdf" | "Images" | "Spreadsheet" | "Ofx";
 
 export type InvoiceImportHolderType = "Unknown" | "Primary" | "Additional";
 
@@ -40,7 +41,9 @@ export type InvoiceImportWarningCode =
   | "CellTruncated"
   | "DocumentDateCorrected"
   | "HolderTotalMismatch"
-  | "PeriodTotalMismatch";
+  | "PeriodTotalMismatch"
+  | "HolderNotInformed"
+  | "InvoiceNotClosed";
 
 export interface InvoiceImportCreatedResponseDto {
   id: string;

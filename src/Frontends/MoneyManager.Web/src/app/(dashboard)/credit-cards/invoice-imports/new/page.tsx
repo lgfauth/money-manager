@@ -139,7 +139,7 @@ function NewInvoiceImportContent() {
     <div className="space-y-6">
       <PageHeader
         title="Importar fatura"
-        description="Envie a fatura fechada do cartão e revise os lançamentos antes de cadastrar."
+        description="Envie a fatura do cartão e revise os lançamentos antes de cadastrar."
       >
         <Button variant="outline" size="sm" onClick={() => router.push(backHref)} disabled={uploading}>
           <ArrowLeft className="mr-2 h-4 w-4" />
@@ -150,10 +150,17 @@ function NewInvoiceImportContent() {
       <div className="flex gap-3 rounded-xl border bg-muted/40 p-4 text-sm">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
         <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
-          <li>Use a fatura <strong className="text-foreground">fechada</strong>, em PDF, fotos ou prints, ou na planilha .xlsx do banco.</li>
-          <li>A leitura é feita por IA e traz os lançamentos de até 60 dias atrás.</li>
+          <li>
+            Se o banco exportar a fatura em <strong className="text-foreground">OFX</strong>, prefira esse
+            formato: é o mais preciso e a revisão fica pronta na hora.
+          </li>
+          <li>
+            Em PDF, fotos, prints ou planilha .xlsx, use a fatura{" "}
+            <strong className="text-foreground">fechada</strong>. A leitura é feita por IA, leva alguns
+            minutos e você pode continuar usando o MoneyManager enquanto isso.
+          </li>
+          <li>São trazidos os lançamentos de até 60 dias atrás.</li>
           <li>Nada é cadastrado sem a sua revisão: você confere, corrige e escolhe o que entra.</li>
-          <li>A leitura leva alguns minutos e você pode continuar usando o MoneyManager enquanto isso.</li>
         </ul>
       </div>
 

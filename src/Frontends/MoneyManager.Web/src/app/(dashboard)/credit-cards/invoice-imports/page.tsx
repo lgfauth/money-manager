@@ -85,7 +85,7 @@ export default function InvoiceImportsPage() {
         <EmptyState
           icon={Inbox}
           title="Nenhuma importação ainda"
-          description="Envie a fatura fechada de um cartão em PDF, fotos ou planilha .xlsx. A IA lê os lançamentos e você revisa antes de cadastrar."
+          description="Envie a fatura de um cartão em OFX, PDF, fotos ou planilha .xlsx e revise os lançamentos antes de cadastrar."
           actionLabel="Importar fatura"
           onAction={() => router.push(newInvoiceImportHref())}
         />

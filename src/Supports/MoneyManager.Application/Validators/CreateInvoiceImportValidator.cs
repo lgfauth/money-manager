@@ -1,3 +1,4 @@
+using System.Text;
 using FluentValidation;
 using MoneyManager.Application.DTOs.Request;
 using MoneyManager.Domain.Enums;
@@ -6,9 +7,10 @@ namespace MoneyManager.Application.Validators;
 
 /// <summary>
 /// Regras do upload de fatura: um PDF (até 20 MB), de 1 a 10 imagens JPEG/PNG/WebP (até 10 MB cada
-/// na entrada e 40 MB no total; depois normalizadas para JPEG ≤ 5 MB) ou uma planilha <c>.xlsx</c>
-/// (até 5 MB), sem misturar tipos. O conteúdo precisa ter a assinatura do tipo declarado; a planilha
-/// ainda passa pelas regras de conteúdo do leitor de <c>.xlsx</c> no service.
+/// na entrada e 40 MB no total; depois normalizadas para JPEG ≤ 5 MB), uma planilha <c>.xlsx</c>
+/// (até 5 MB) ou um OFX (até 5 MB), sem misturar tipos. O OFX é reconhecido pela extensão <c>.ofx</c> ou pelo
+/// conteúdo (cabeçalho <c>OFXHEADER</c> ou elemento <c>&lt;OFX&gt;</c>), nunca pelo MIME; os demais precisam ter a
+/// assinatura do tipo declarado. A leitura completa do OFX e as regras de conteúdo da planilha ficam nos leitores.
 /// </summary>
 public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImportRequestDto>
 {
@@ -18,6 +20,10 @@ public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImpor
     public const long MaxImageBytes = 10L * 1024 * 1024;
     public const long MaxTotalImageBytes = 40L * 1024 * 1024;
     public const long MaxSpreadsheetBytes = 5L * 1024 * 1024;
+    public const long MaxOfxBytes = 5L * 1024 * 1024;
+
+    // Quantos bytes iniciais são inspecionados para reconhecer o OFX pelo conteúdo
+    private const int SniffBytes = 4096;
 
     public const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private const string GenericContentType = "application/octet-stream";
@@ -40,7 +46,9 @@ public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImpor
         new HashSet<string>(StringComparer.Ordinal) { "image/jpeg", "image/png", "image/webp" };
 
     public const string UnsupportedTypeMessage =
-        "Tipo de arquivo não suportado. Envie a fatura em PDF, em imagens JPEG, PNG ou WebP, ou em planilha .xlsx.";
+        "Tipo de arquivo não suportado. Envie a fatura em OFX, PDF, imagens JPEG, PNG ou WebP, ou em planilha .xlsx.";
+    public const string MixedTypesMessage =
+        "Envie um único OFX, um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.";
     public const string ExportAsXlsxMessage =
         "Envie a planilha no formato .xlsx. Arquivos .xls, .xlsm, .csv ou planilhas protegidas por senha não são aceitos: abra o arquivo no Excel e salve como .xlsx, sem senha.";
 
@@ -62,7 +70,15 @@ public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImpor
         {
             RuleFor(x => x.Files)
                 .Must(f => f.Select(ResolveSourceType).Distinct().Count() == 1)
-                .WithMessage("Envie um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.");
+                .WithMessage(MixedTypesMessage);
+
+            When(x => IsSingleType(x.Files, InvoiceImportSourceType.Ofx), () =>
+            {
+                RuleFor(x => x.Files)
+                    .Must(f => f.Count == 1).WithMessage("Envie apenas um arquivo OFX por importação.")
+                    .Must(f => f.All(file => file.SizeBytes <= MaxOfxBytes))
+                    .WithMessage("O arquivo OFX excede o tamanho máximo de 5 MB.");
+            });
 
             When(x => IsSingleType(x.Files, InvoiceImportSourceType.Spreadsheet), () =>
             {
@@ -119,20 +135,37 @@ public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImpor
     }
 
     /// <summary>
-    /// Tipo de origem do arquivo: pelo content type ou, para <c>application/octet-stream</c> (enviado por alguns
-    /// navegadores e celulares), pela extensão <c>.xlsx</c>. A decisão final é sempre pela assinatura e pelo conteúdo.
+    /// Tipo de origem do arquivo: OFX pela extensão <c>.ofx</c>; depois pelo content type ou, para
+    /// <c>application/octet-stream</c> (enviado por alguns navegadores e celulares), pela extensão <c>.xlsx</c>; por
+    /// fim, OFX pelo conteúdo (alguns bancos e celulares baixam o OFX como <c>.txt</c> ou sem extensão). A decisão
+    /// final é sempre pela assinatura e pelo conteúdo.
     /// </summary>
     public static InvoiceImportSourceType? ResolveSourceType(InvoiceImportUploadFileRequestDto file)
     {
+        if (file.FileName.EndsWith(".ofx", StringComparison.OrdinalIgnoreCase))
+            return InvoiceImportSourceType.Ofx;
+
         var byType = ResolveSourceType(file.ContentType);
         if (byType is not null)
             return byType;
 
         // Alguns sistemas mandam .xlsx como octet-stream ou com o tipo do Excel antigo
         var contentType = NormalizeContentType(file.ContentType);
-        return HasXlsxExtension(file) && (contentType == GenericContentType || contentType == "application/vnd.ms-excel")
-            ? InvoiceImportSourceType.Spreadsheet
-            : null;
+        if (HasXlsxExtension(file) && (contentType == GenericContentType || contentType == "application/vnd.ms-excel"))
+            return InvoiceImportSourceType.Spreadsheet;
+
+        return LooksLikeOfx(file.Content) ? InvoiceImportSourceType.Ofx : null;
+    }
+
+    private static bool LooksLikeOfx(byte[] content)
+    {
+        if (content.Length == 0)
+            return false;
+
+        // Latin-1 mapeia cada byte em um caractere: basta para achar marcadores ASCII em qualquer codificação usual
+        var head = Encoding.Latin1.GetString(content, 0, Math.Min(content.Length, SniffBytes));
+        return head.Contains("OFXHEADER", StringComparison.OrdinalIgnoreCase)
+               || head.Contains("<OFX>", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasXlsxExtension(InvoiceImportUploadFileRequestDto file) =>
@@ -140,6 +173,7 @@ public class CreateInvoiceImportValidator : AbstractValidator<CreateInvoiceImpor
 
     private static bool IsLegacySpreadsheet(InvoiceImportUploadFileRequestDto file) =>
         !HasXlsxExtension(file)
+        && !file.FileName.EndsWith(".ofx", StringComparison.OrdinalIgnoreCase)
         && (LegacySpreadsheetContentTypes.Contains(NormalizeContentType(file.ContentType))
             || LegacySpreadsheetExtensions.Any(ext => file.FileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase)));
 

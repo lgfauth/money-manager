@@ -93,10 +93,13 @@ public sealed record InvoiceDocumentSectionDto(
 
 /// <summary>
 /// Resultado da análise: dados da fatura, lançamentos, pendências (trechos que a IA não conseguiu ler) e os
-/// blocos por titular quando o documento os separa.
+/// blocos por titular quando o documento os separa. <paramref name="IsOfx"/> marca o resultado convertido de um
+/// arquivo OFX (sem IA): a revisão aceita fechamento calculado posterior a hoje, com alerta informativo, e
+/// acrescenta a nota de titulares, pois o OFX não informa de quem é cada compra.
 /// </summary>
 public sealed record InvoiceDocumentAnalysisResultDto(
     InvoiceDocumentInfoDto Invoice,
     IReadOnlyList<InvoiceDocumentItemDto> Items,
     IReadOnlyList<string> Issues,
-    IReadOnlyList<InvoiceDocumentSectionDto>? Sections = null);
+    IReadOnlyList<InvoiceDocumentSectionDto>? Sections = null,
+    bool IsOfx = false);

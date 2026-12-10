@@ -83,11 +83,11 @@ export function InvoiceImportFilePicker({ files, onChange, disabled }: InvoiceIm
       >
         <Upload className="hidden h-8 w-8 text-muted-foreground sm:block" aria-hidden />
         <p className="hidden text-sm sm:block">
-          Arraste e solte aqui o PDF, as imagens ou a planilha .xlsx da fatura
+          Arraste e solte aqui o OFX, o PDF, as imagens ou a planilha .xlsx da fatura
         </p>
         <p className="text-xs text-muted-foreground">
-          Um PDF (até 20 MB), até 10 imagens JPEG, PNG ou WebP (até 10 MB cada) ou uma planilha
-          .xlsx (até 5 MB).
+          Um arquivo OFX (até 5 MB, o formato mais preciso e pronto na hora), um PDF (até 20 MB),
+          até 10 imagens JPEG, PNG ou WebP (até 10 MB cada) ou uma planilha .xlsx (até 5 MB).
         </p>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
           <Button
@@ -184,7 +184,7 @@ export function InvoiceImportFilePicker({ files, onChange, disabled }: InvoiceIm
   );
 }
 
-/** Miniatura para imagens; ícone para PDF, planilha e demais arquivos. */
+/** Miniatura para imagens; ícone para OFX, PDF, planilha e demais arquivos. */
 function FilePreview({ file }: { file: File }) {
   const kind = classifyInvoiceImportFile(file);
   const imgRef = useRef<HTMLImageElement>(null);

@@ -163,6 +163,74 @@ public class OfxStatementReaderTests
     }
 
     [Fact]
+    public void Read_SgmlDeclaring1252ButWrittenInUtf8_ShouldDecodeAsUtf8()
+    {
+        // Arrange — como o Nubank: cabeçalho CHARSET:1252, conteúdo gravado em UTF-8
+        var content = Encoding.UTF8.GetBytes(SgmlHeader + SgmlBody(
+            SgmlTransaction("DEBIT", "20261101", "-5", "F1", memo: "Pix no Crédito - PADARIA SÃO JOÃO")));
+
+        // Act
+        var statement = _reader.Read(content);
+
+        // Assert
+        Assert.Equal("Pix no Crédito - PADARIA SÃO JOÃO", Assert.Single(statement.Transactions).Description);
+    }
+
+    [Fact]
+    public void Read_XmlDeclaringWindows1252ButWrittenInUtf8_ShouldDecodeAsUtf8()
+    {
+        // Arrange
+        var xml = XmlStatement(XmlTransaction("20261015", "-10.00", "X1", "AÇOUGUE BOM PREÇO"), encoding: "windows-1252");
+
+        // Act
+        var statement = _reader.Read(Encoding.UTF8.GetBytes(xml));
+
+        // Assert
+        Assert.Equal("AÇOUGUE BOM PREÇO", Assert.Single(statement.Transactions).Description);
+    }
+
+    [Fact]
+    public void Read_SgmlInRealWindows1252_ShouldKeepWindows1252()
+    {
+        // Arrange — bytes 1252 isolados (ex.: 0xC3 de "Ã" seguido de espaço) são inválidos em UTF-8
+        var content = Windows1252.GetBytes(SgmlHeader + SgmlBody(
+            SgmlTransaction("DEBIT", "20261101", "-5", "F1", name: "CAFÉ IRMÃ ALÉM – “AÇÃO”")));
+
+        // Act
+        var statement = _reader.Read(content);
+
+        // Assert
+        Assert.Equal("CAFÉ IRMÃ ALÉM – “AÇÃO”", Assert.Single(statement.Transactions).Description);
+    }
+
+    [Fact]
+    public void Read_SgmlWithUtf16Bom_ShouldDecodeByBom()
+    {
+        // Arrange
+        var text = SgmlHeader + SgmlBody(SgmlTransaction("DEBIT", "20261101", "-5", "F1", name: "FARMÁCIA"));
+        var bytes = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(text)).ToArray();
+
+        // Act
+        var statement = _reader.Read(bytes);
+
+        // Assert
+        Assert.Equal("FARMÁCIA", Assert.Single(statement.Transactions).Description);
+    }
+
+    [Fact]
+    public void Decode_AsciiOnlyContent_ShouldBeUnchanged()
+    {
+        // Arrange
+        const string text = "OFXHEADER:100\r\nCHARSET:1252\r\n\r\n<OFX><NAME>PADARIA</OFX>";
+
+        // Act
+        var decoded = OfxParser.Decode(Encoding.ASCII.GetBytes(text));
+
+        // Assert
+        Assert.Equal(text, decoded);
+    }
+
+    [Fact]
     public void Read_SgmlWithClosingTagsOnElements_ShouldBeRead()
     {
         // Arrange — alguns bancos fecham todos os elementos mesmo no OFX 1.x
@@ -283,7 +351,7 @@ public class OfxStatementReaderTests
     public void ParseAmount_ShouldAcceptDotOrCommaDecimal(string value, double expected)
     {
         // Act
-        var amount = OfxStatementReader.ParseAmount(value);
+        var amount = OfxParser.ParseAmount(value);
 
         // Assert
         Assert.Equal((decimal)expected, amount);
@@ -296,7 +364,7 @@ public class OfxStatementReaderTests
     public void ParseAmount_WithInvalidValue_ShouldReturnNull(string? value)
     {
         // Act & Assert
-        Assert.Null(OfxStatementReader.ParseAmount(value));
+        Assert.Null(OfxParser.ParseAmount(value));
     }
 
     [Fact]
@@ -320,7 +388,7 @@ public class OfxStatementReaderTests
     public void ParseDate_ShouldKeepCalendarDayWithoutTimezoneConversion(string value, int year, int month, int day)
     {
         // Act
-        var date = OfxStatementReader.ParseDate(value);
+        var date = OfxParser.ParseDate(value);
 
         // Assert
         Assert.Equal(Utc(year, month, day), date);
@@ -334,7 +402,7 @@ public class OfxStatementReaderTests
     public void ParseDate_WithInvalidValue_ShouldReturnNull(string value)
     {
         // Act & Assert
-        Assert.Null(OfxStatementReader.ParseDate(value));
+        Assert.Null(OfxParser.ParseDate(value));
     }
 
     [Theory]
@@ -347,14 +415,14 @@ public class OfxStatementReaderTests
     public void BuildDescription_ShouldCombineNameAndMemo(string? name, string? memo, string expected)
     {
         // Act & Assert
-        Assert.Equal(expected, OfxStatementReader.BuildDescription(name, memo));
+        Assert.Equal(expected, OfxParser.BuildDescription(name, memo));
     }
 
     [Fact]
     public void BuildDescription_LongerThanLimit_ShouldBeCut()
     {
         // Act
-        var description = OfxStatementReader.BuildDescription(new string('A', 600), null);
+        var description = OfxParser.BuildDescription(new string('A', 600), null);
 
         // Assert
         Assert.Equal(OfxStatementReader.MaxDescriptionLength, description.Length);

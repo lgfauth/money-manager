@@ -27,6 +27,7 @@ public class CreditCardInvoiceImportServiceTests
     private readonly IImageNormalizationService _images = Substitute.For<IImageNormalizationService>();
     private readonly ISpreadsheetTextExtractor _spreadsheets = Substitute.For<ISpreadsheetTextExtractor>();
     private readonly ICreditCardTransactionService _transactions = Substitute.For<ICreditCardTransactionService>();
+    private readonly IOfxCreditCardStatementReader _ofxReader = Substitute.For<IOfxCreditCardStatementReader>();
     private readonly FixedTimeProvider _time = new(new DateTimeOffset(2026, 11, 9, 15, 0, 0, TimeSpan.Zero));
     private readonly CreditCardInvoiceImportService _service;
 
@@ -41,7 +42,7 @@ public class CreditCardInvoiceImportServiceTests
         _images.Normalize(Arg.Any<byte[]>())
             .Returns(ci => new NormalizedImage(new byte[ci.Arg<byte[]>().Length / 2], "image/jpeg", 100, 100));
         _service = new CreditCardInvoiceImportService(
-            _unitOfWork, _eligibility, _review, _transactions, _images, _spreadsheets, _time,
+            _unitOfWork, _eligibility, _review, _transactions, _images, _spreadsheets, _ofxReader, _time,
             Substitute.For<ILogger<CreditCardInvoiceImportService>>());
     }
 

@@ -1,3 +1,25 @@
+# Versão 1.8.0-beta
+
+*Lançamento: 10 de dezembro de 2026*
+
+---
+
+## ✨ Novidades
+
+### 💳 Importar a fatura do cartão em OFX
+Agora a fatura do cartão também pode ser importada em OFX, o arquivo que alguns bancos, como o Nubank, oferecem para exportar a fatura. É o formato mais preciso e fica pronto na hora: depois do envio você já cai na revisão, sem esperar a leitura por inteligência artificial. As parcelas indicadas na descrição (por exemplo, "Parcela 9/10") são reconhecidas, o pagamento da fatura anterior fica de fora e as categorias são sugeridas pelas suas compras anteriores.
+
+Como o OFX não informa de quem é cada compra, os gastos de um cartão adicional aparecem junto com os seus: desmarque na revisão o que não for seu. Diferente dos outros formatos, o OFX pode ser enviado antes do fechamento da fatura. Nesse caso, um aviso mostra a data de fechamento e as compras feitas depois podem ser importadas mais tarde, enviando o OFX de novo: o que já entrou aparece como já importado.
+
+---
+
+## 🐛 Correções e melhorias
+
+### 🔤 Acentos corretos no extrato em OFX
+Extratos de conta em OFX de alguns bancos, como o Nubank, mostravam letras trocadas no lugar dos acentos (por exemplo, "Pix no CrÃ©dito" em vez de "Pix no Crédito"). Agora as descrições aparecem com os acentos certos. Os arquivos que já funcionavam continuam sendo lidos como antes.
+
+---
+
 # Versão 1.7.0-beta
 
 *Lançamento: 8 de dezembro de 2026*

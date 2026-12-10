@@ -52,6 +52,7 @@ export const invoiceImportSourceLabels: Record<InvoiceImportSourceType, string> 
   Pdf: "PDF",
   Images: "Imagens",
   Spreadsheet: "Planilha",
+  Ofx: "OFX",
 };
 
 export function describeInvoiceImportFiles(
@@ -63,6 +64,8 @@ export function describeInvoiceImportFiles(
       return "1 arquivo PDF";
     case "Spreadsheet":
       return "1 planilha .xlsx";
+    case "Ofx":
+      return "1 arquivo OFX";
     case "Images":
       return fileCount === 1 ? "1 imagem" : `${fileCount} imagens`;
   }
@@ -130,19 +133,22 @@ export const INVOICE_IMPORT_UPLOAD_LIMITS = {
   maxImageBytes: 10 * MB,
   maxTotalImageBytes: 40 * MB,
   maxSpreadsheetBytes: 5 * MB,
+  maxOfxBytes: 5 * MB,
 } as const;
 
 export const INVOICE_IMPORT_UPLOAD_MESSAGES = {
   noFiles: "Envie a fatura em PDF ou em imagens.",
   emptyFile: "Um dos arquivos enviados está vazio.",
   unsupportedType:
-    "Tipo de arquivo não suportado. Envie a fatura em PDF, em imagens JPEG, PNG ou WebP, ou em planilha .xlsx.",
+    "Tipo de arquivo não suportado. Envie a fatura em OFX, PDF, imagens JPEG, PNG ou WebP, ou em planilha .xlsx.",
   exportAsXlsx:
     "Envie a planilha no formato .xlsx. Arquivos .xls, .xlsm, .csv ou planilhas protegidas por senha não são aceitos: abra o arquivo no Excel e salve como .xlsx, sem senha.",
   heic:
     "Fotos em HEIC (padrão do iPhone) não são aceitas. Tire um print da tela, ou em Ajustes › Câmera › Formatos escolha \"Mais compatível\" para salvar as fotos em JPEG.",
   mixedTypes:
-    "Envie um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.",
+    "Envie um único OFX, um único PDF, uma única planilha ou só imagens, sem misturar os tipos de arquivo.",
+  singleOfx: "Envie apenas um arquivo OFX por importação.",
+  ofxTooLarge: "O arquivo OFX excede o tamanho máximo de 5 MB.",
   singleSpreadsheet: "Envie apenas uma planilha por importação.",
   spreadsheetTooLarge: "A planilha excede o tamanho máximo de 5 MB.",
   singlePdf: "Envie apenas um PDF por importação.",
@@ -154,6 +160,7 @@ export const INVOICE_IMPORT_UPLOAD_MESSAGES = {
 
 /** Valor do atributo `accept` do seletor de arquivos (inclui .xlsx enviado como octet-stream). */
 export const INVOICE_IMPORT_ACCEPT =
+  ".ofx,application/x-ofx,application/ofx," +
   "application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp," +
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx";
 
@@ -174,8 +181,13 @@ const normalizedType = (file: File) => (file.type ?? "").split(";")[0].trim().to
 const hasExtension = (file: File, ...extensions: string[]) =>
   extensions.some((ext) => file.name.toLowerCase().endsWith(ext));
 
-/** Classifica o arquivo como o servidor faria (tipo declarado e, para .xlsx, a extensão). */
+/**
+ * Classifica o arquivo como o servidor faria: OFX pela extensão .ofx (o MIME varia entre bancos e
+ * navegadores) e os demais pelo tipo declarado e, para .xlsx, pela extensão. O servidor também
+ * reconhece o OFX pelo conteúdo; no navegador, o critério é só a extensão.
+ */
 export function classifyInvoiceImportFile(file: File): UploadFileKind {
+  if (hasExtension(file, ".ofx")) return "Ofx";
   const type = normalizedType(file);
   const isXlsx = hasExtension(file, ".xlsx");
 
@@ -221,7 +233,9 @@ export function resolveInvoiceImportSourceType(files: File[]): InvoiceImportSour
   const kinds = new Set(files.map(classifyInvoiceImportFile));
   if (kinds.size !== 1) return null;
   const [kind] = kinds;
-  return kind === "Pdf" || kind === "Images" || kind === "Spreadsheet" ? kind : null;
+  return kind === "Ofx" || kind === "Pdf" || kind === "Images" || kind === "Spreadsheet"
+    ? kind
+    : null;
 }
 
 /**
@@ -252,6 +266,10 @@ export function validateInvoiceImportFiles(files: File[]): string | null {
       if (files.length > 1) return m.singlePdf;
       if (files[0].size > limits.maxPdfBytes) return m.pdfTooLarge;
       return null;
+    case "Ofx":
+      if (files.length > 1) return m.singleOfx;
+      if (files[0].size > limits.maxOfxBytes) return m.ofxTooLarge;
+      return null;
     case "Images":
       if (files.length > limits.maxImages) return m.tooManyImages;
       if (files.some((f) => f.size > limits.maxImageBytes)) return m.imageTooLarge;
@@ -272,7 +290,7 @@ export const INVOICE_IMPORT_UPLOAD_ERROR_FALLBACKS: Record<number, string> = {
   400: "Os arquivos da fatura foram recusados. Confira o formato e tente de novo.",
   404: "Cartão não encontrado. Escolha outro cartão.",
   409: "Não foi possível enviar a fatura deste cartão agora.",
-  413: "Os arquivos são grandes demais para envio. Envie no máximo 20 MB (PDF), 40 MB (imagens) ou 5 MB (planilha).",
+  413: "Os arquivos são grandes demais para envio. Envie no máximo 5 MB (OFX ou planilha), 20 MB (PDF) ou 40 MB (imagens).",
   503: "A leitura de imagens está indisponível no momento. Tente novamente em alguns minutos ou envie a fatura em PDF.",
 };
 

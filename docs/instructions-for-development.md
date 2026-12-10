@@ -424,6 +424,19 @@ Destaques:
   não pode ser sincronizado pelo Open Finance nem ter outro job `Queued`/`Processing`
   (`409`, via `InvoiceImportConflictException`). Grava os arquivos e depois o job
   `Queued` e responde `202`; o processamento é do `InvoiceImportWorker` (seção 4.3).
+  Também aceita **um OFX de cartão** (até 5 MB, especificação 016), reconhecido pela
+  extensão `.ofx` ou pelo conteúdo (`OFXHEADER`/`<OFX>`), nunca pelo MIME, sem misturar
+  com outros tipos (`SourceType = Ofx`). O OFX é lido na própria requisição, **sem IA, sem
+  Worker e sem gravar o arquivo**: `IOfxCreditCardStatementReader` lê o bloco `CCSTMTRS`,
+  o `InvoiceImportOfxConverter` gera os itens e o `InvoiceImportReviewService` monta a
+  revisão (mês de referência pela data mais recente e fechamento pelo `ClosingDay`; fatura
+  ainda não fechada é aceita com o alerta `InvoiceNotClosed`; nota `HolderNotInformed` sobre
+  cartões adicionais). O job é gravado já em `AwaitingReview`, com `ProcessingStartedAt` e
+  `ProcessedAt`, e a resposta é `201` (mesmo contrato de `id` e `status`). OFX inválido, de
+  conta, com mais de um cartão, sem lançamentos, só com pagamentos ou sem datas → `400`
+  (`InvalidInvoiceFileException`) sem criar job. A confirmação é a mesma dos demais formatos
+  e aceita a fatura OFX com fechamento futuro, cadastrando na fatura ainda aberta. O log
+  traz só contagens (lançamentos, itens, bloqueados e já importados).
   Também lista os cartões elegíveis, consulta/lista as importações do usuário (as 20
   mais recentes) e descarta (`AwaitingReview`/`Failed` → `Discarded` com soft delete;
   outros estados → `409`).
@@ -916,7 +929,15 @@ na seção `InactivityNoticeSchedule`):
   `ProcessLogger` registra cada leitura ("Fatura lida pela IA": número, modelo,
   contagens, conferência e divergência total), sem nomes nem conteúdo.
 - Revisão (`InvoiceImportReviewService` + `InvoiceImportDuplicateDetector`):
-  fatura "aberta"/"parcial" ou com fechamento depois de hoje → `Failed`; sem
+  fatura "aberta"/"parcial" ou com fechamento depois de hoje → `Failed`, exceto no OFX
+  (`InvoiceDocumentAnalysisResultDto.IsOfx`, especificação 016): o
+  `InvoiceImportOfxConverter` transforma o OFX de cartão no mesmo modelo da IA (valor negativo →
+  compra; positivo que começa por "Pagamento"/"Pagto"/"Pgto" → ignorado; demais positivos →
+  estorno; zero → item bloqueado; "Parcela X/N", "Parcela X de N" ou "X/N" no fim da descrição →
+  parcela, retirada da descrição; sem titular, dígitos do cartão nem dica de categoria), e a
+  revisão aceita fechamento calculado depois de hoje com o alerta informativo `InvoiceNotClosed`
+  (itens posteriores a hoje continuam bloqueados) e sempre acrescenta a nota informativa
+  `HolderNotInformed` sobre cartões adicionais; sem
   fechamento no documento ele é calculado pelo `ClosingDay` (alerta informativo);
   datas sem ano assumem o ano corrente (ano anterior se caírem depois do fechamento);
   item marcado com `DatedAtClosing` (repasse de IOF de um bloco) recebe a data de fechamento;
@@ -1298,14 +1319,23 @@ seção `Email` na subida e registra o provedor de `Email:Provider`;
 `Spreadsheets/XlsxTextExtractor`; `Statements/OfxStatementReader` — `IOfxStatementReader`, leitor
 nativo de extrato OFX de conta para a importação de extrato (especificação 011, usado no envio do OFX):
 aceita OFX 1.x em SGML, com elementos sem fechamento, e OFX 2.x em XML, decidindo pelo conteúdo e
-não pela extensão ou pelo MIME; respeita o `CHARSET`/`ENCODING` do cabeçalho e a declaração XML,
-lendo Windows-1252/ISO-8859-1 como Windows-1252 e, sem declaração, UTF-8 com recuo para
-Windows-1252; devolve banco (`FI/ORG`), agência, conta, tipo, período (`DTSTART`/`DTEND`), saldo
+não pela extensão ou pelo MIME; decodifica pelo BOM quando houver e, sem BOM, como UTF-8 sempre que
+o conteúdo for UTF-8 válido, mesmo que o cabeçalho (`CHARSET`/`ENCODING`) ou a declaração XML diga
+Windows-1252/ISO-8859-1 (o Nubank declara `CHARSET:1252` e grava em UTF-8); conteúdo que não é
+UTF-8 válido é lido como Windows-1252; devolve banco (`FI/ORG`), agência, conta, tipo, período (`DTSTART`/`DTEND`), saldo
 (`LEDGERBAL`) e os lançamentos com data do calendário à meia-noite UTC (sem conversão de fuso),
 valor com o sinal do arquivo (vírgula ou ponto decimal), `FITID`, `TRNTYPE` e descrição de
 `NAME`/`MEMO` (até 500 caracteres). Recusa com `InvalidStatementFileException` (400) arquivo
 vazio, acima de 5 MB, sem `<OFX>`, com DTD ou entidade, XML malformado, extrato de cartão
-(`CREDITCARDMSGSRSV1`), sem `STMTRS`, com mais de uma conta ou com mais de 5.000 lançamentos),
+(`CREDITCARDMSGSRSV1`), sem `STMTRS`, com mais de uma conta ou com mais de 5.000 lançamentos);
+`Statements/OfxCreditCardStatementReader` — `IOfxCreditCardStatementReader`, leitor nativo da fatura
+de cartão em OFX (bloco `CCSTMTRS`, especificação 016; registrado na API Operacional e usado no
+upload OFX da importação de fatura): mesmas regras de leitura do extrato, devolve emissor (`FI/ORG`, ou `FID`), período
+(`DTSTART`/`DTEND`) e os lançamentos com o sinal do arquivo (negativo = compra); `ACCTID` e
+`LEDGERBAL` não são lidos. Recusa com `InvalidInvoiceFileException` (400) arquivo inválido, acima
+de 5 MB, com DTD ou entidade, extrato de conta (`BANKMSGSRSV1`/`STMTRS`), sem `CCSTMTRS`, com mais
+de um cartão, sem lançamentos ou com mais de 5.000 lançamentos. Os dois leitores compartilham o
+`Statements/OfxParser` interno (codificação, SGML/XML, DTD, limites, datas, valores e descrição),
 `WorkerControl/` (`WorkerCommandQueueService`), `Observability/` e `Configuration/`
 (`EnvironmentValidator` e `EnvironmentRequirements`: verificação das variáveis de ambiente na
 subida das APIs e do Worker, refletida no `/health`).
@@ -1347,7 +1377,7 @@ Entidades principais (`src/Supports/MoneyManager.Domain/Entities`):
 | `CreditCard` | Cartão de crédito com limite e fechamento |
 | `CreditCardInvoice` | Fatura mensal (Pending, Open, Closed, Paid, Overdue) |
 | `CreditCardTransaction` | Compra no crédito com parcelamento (campos opcionais `InvoiceImportId` e `ImportFingerprint` quando vem de importação de fatura) |
-| `CreditCardInvoiceImport` | Job de importação de fatura fechada de cartão por IA (status, origem, dados da fatura, titulares, alertas e itens extraídos para revisão) — coleção `credit_card_invoice_imports` |
+| `CreditCardInvoiceImport` | Job de importação de fatura de cartão por IA ou OFX (status, origem `Pdf`/`Images`/`Spreadsheet`/`Ofx`, dados da fatura, titulares, alertas e itens extraídos para revisão) — coleção `credit_card_invoice_imports` |
 | `CreditCardInvoiceImportFile` | Arquivo normalizado de uma importação (JPEG, PDF ou texto da planilha), apagado ao fim do processamento e com índice TTL de 24 h — coleção `credit_card_invoice_import_files` |
 | `AccountStatementImport` | Job de importação de extrato de conta corrente, poupança ou investimento (status, origem OFX/PDF/imagens/planilha, dados do extrato com período e saldos, alertas gerais e itens com situação na comparação com a conta — nova, possível duplicada, já cadastrada ou já importada — e a transação existente correspondente) — coleção `account_statement_imports`. Envio de OFX (lido na hora) ou de PDF, imagens e `.xlsx` (lidos pela IA no Worker), consulta, confirmação e descarte, com telas Web (envio, acompanhamento da leitura, revisão e lista em `/accounts/statement-imports`, indicador no header e avisos por toast) |
 | `AccountStatementImportFile` | Arquivo normalizado de uma importação de extrato lida pela IA (JPEG, PDF ou texto da planilha; OFX não é guardado), apagado ao fim do processamento e com índice TTL de 24 h — coleção `account_statement_import_files` |
